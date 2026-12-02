@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASA Loot Lookup</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b1517">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool for players, precise numbers, calm
+   IDEA an ARK inventory tooltip: item header, quality colours, beacon-coloured crate rows
+   PICTURE the live list of crates for the chosen item, each with a chance bar and quality ladder
+   COLOUR night teal ground, bone ink, ASA cyan accent, beacon colours on crate edges
+   TYPE Chakra Petch for headings and figures, IBM Plex Sans for text
+   LAYOUT search across the top, filters under it, results as full-width rows; phone stacks the same order */
+:root{color-scheme:light dark;--bg:light-dark(#eef0ec,#0b1517);--panel:light-dark(#ffffff,#122125);--panel2:light-dark(#e3e8e4,#183036);--ink:light-dark(#13201f,#e6ece6);--mute:light-dark(#506260,#93a7a5);--line:light-dark(#c9d3cf,#27434a);--acc:light-dark(#00737a,#43d3d8);--acc2:light-dark(#b3541e,#f2a05a);--warn:light-dark(#9a3b00,#ffb86b);--bar:light-dark(#00737a,#43d3d8);--barlo:light-dark(#004f54,#1f8f94)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Chakra Petch","IBM Plex Sans",sans-serif}
+h1{font-size:clamp(30px,4.4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0}
+h2{font-size:24px;line-height:1.15;margin:0}
+h3{font-size:18px;margin:0}
+a{color:var(--acc)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw)}
+header.top{padding:22px 0 10px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+.status{font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.status b{color:var(--ink);font-weight:600}
+.btn{font:600 15px "IBM Plex Sans",sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.btn:hover{border-color:var(--acc)}
+.btn:focus-visible,.chip:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn.pri{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.tabs{display:flex;gap:6px;margin:8px 0 12px;flex-wrap:wrap}
+.tab{font:600 16px "Chakra Petch",sans-serif;padding:8px 16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--mute);cursor:pointer}
+.tab[aria-selected=true]{background:var(--panel2);color:var(--ink);border-color:var(--acc)}
+.searchrow{position:relative}
+#q,#cq{width:100%;font:500 18px "IBM Plex Sans",sans-serif;padding:14px 16px;border-radius:10px;border:2px solid var(--line);background:var(--panel);color:var(--ink)}
+#q:focus,#cq:focus{border-color:var(--acc);outline:none}
+.sugg{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:var(--panel);border:1px solid var(--line);border-radius:10px;max-height:360px;overflow:auto;z-index:20;box-shadow:0 8px 24px rgb(0 0 0 / .25)}
+.sugg button{display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 14px;color:var(--ink);font:15px "IBM Plex Sans",sans-serif;cursor:pointer;min-height:44px;align-items:center}
+.sugg button:hover,.sugg button.on{background:var(--panel2)}
+.sugg small{color:var(--mute);overflow-wrap:anywhere;text-align:right}
+.filters{display:flex;flex-direction:column;gap:8px;margin:12px 0 4px}
+.frow{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:6px;align-items:start}
+.frow>span{font-size:14px;color:var(--mute);line-height:36px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:500 14px "IBM Plex Sans",sans-serif;min-height:36px;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.opts{display:flex;flex-wrap:wrap;gap:16px;align-items:center;font-size:14px;color:var(--mute)}
+.opts label{display:flex;gap:6px;align-items:center;min-height:36px}
+select{font:15px "IBM Plex Sans",sans-serif;min-height:40px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.itemhead{margin:18px 0 10px;padding:18px;border-radius:12px;background:var(--panel);border:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:end}
+.itemhead .cls{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+.badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute);margin-right:6px;white-space:nowrap}
+.badge.bp{color:var(--acc);border-color:var(--acc)}
+.badge.ov{color:var(--warn);border-color:var(--warn)}
+.best{text-align:right}
+.best .num{font-size:clamp(34px,5vw,52px);line-height:1;color:var(--acc)}
+.best small{display:block;color:var(--mute);font-size:13px}
+.empty{padding:40px 18px;text-align:center;color:var(--mute);border:1px dashed var(--line);border-radius:12px;margin-top:16px}
+.rows{display:flex;flex-direction:column;gap:8px;margin-bottom:24px}
+.row{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--crate,#888);border-radius:10px}
+.row>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1.6fr) minmax(0,1.5fr) minmax(0,.9fr);gap:10px 18px;padding:12px 14px;align-items:center}
+.row>summary::-webkit-details-marker{display:none}
+.cname{font:600 17px "Chakra Petch",sans-serif;line-height:1.2}
+.where{font-size:13px;color:var(--mute);margin-top:2px}
+.lbl{font-size:12px;color:var(--mute);display:block}
+.pct{font:600 18px "Chakra Petch",sans-serif;white-space:nowrap}
+.track{height:8px;border-radius:4px;background:var(--panel2);position:relative;margin-top:4px;overflow:hidden}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}
+.ladder{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:4px}
+.ladder i{height:8px;border-radius:2px;background:var(--panel2)}
+.qtxt{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bpv{font:600 16px "Chakra Petch",sans-serif;white-space:nowrap}
+.det{padding:4px 16px 16px;border-top:1px solid var(--line);font-size:15px}
+.det p{margin:10px 0}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:10px 18px;margin:12px 0}
+.kv div{background:var(--panel2);border-radius:8px;padding:8px 10px}
+.kv b{display:block;font:600 16px "Chakra Petch",sans-serif}
+.kv span{font-size:12px;color:var(--mute)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.warnline{color:var(--warn);font-size:14px}
+.mapsline{font-size:14px}
+.crateset{margin:14px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.crateset>header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px;padding:8px 12px;background:var(--panel2)}
+.crateset ul{margin:0;padding:8px 12px 10px 28px;font-size:14px}
+.crateset li{margin:3px 0}
+.hl{background:color-mix(in srgb,var(--acc) 25%,transparent);border-radius:3px;padding:0 2px}
+.clist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:8px;margin:12px 0 24px}
+.cbtn{text-align:left;background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--crate,#888);border-radius:10px;padding:10px 12px;color:var(--ink);cursor:pointer;font:inherit;min-height:44px}
+.cbtn:hover{border-color:var(--acc)}
+section.about{border-top:1px solid var(--line);margin-top:24px;padding:18px 0 40px;font-size:15px}
+section.about details{margin:8px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 14px}
+section.about summary{cursor:pointer;font:600 16px "Chakra Petch",sans-serif;padding:12px 0;min-height:44px}
+section.about li{margin:4px 0}
+.drop{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+.drop input[type=file]{font-size:14px;max-width:100%}
+.prog{font-size:14px;color:var(--mute)}
+code{overflow-wrap:anywhere;font-size:.92em}
+.dlg{position:fixed;inset:0;background:rgb(0 0 0 / .55);display:none;z-index:50;padding:16px;overflow:auto}
+.dlg.open{display:block}
+.dlg .box{max-width:900px;margin:24px auto;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:18px}
+.dlg .box>header{display:flex;justify-content:space-between;gap:12px;align-items:start}
+@media(max-width:760px){.row>summary{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.row>summary>div:first-child{grid-column:1/-1}.itemhead{grid-template-columns:1fr}.best{text-align:left}}
+@media(prefers-reduced-motion:no-preference){.track i{transition:width .3s ease}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div>
+    <h1>ASA loot lookup</h1>
+    <div class="status" id="status">Loading loot data…</div>
+  </div>
+  <div class="status"><button class="btn pri" id="install" type="button" hidden>Install app</button><button class="btn" id="refresh" type="button">Check for data updates</button></div>
+</header>
+
+<div class="tabs" role="tablist">
+  <button class="tab" role="tab" id="t-item" aria-selected="true" type="button">Find an item</button>
+  <button class="tab" role="tab" id="t-crate" aria-selected="false" type="button">Browse crates</button>
+</div>
+
+<div id="v-item">
+  <div class="searchrow">
+    <label for="q" class="lbl" style="margin-bottom:4px">Item name or class</label>
+    <input id="q" type="search" autocomplete="off" placeholder="e.g. Riot Helmet, Fabricated Sniper Rifle, Tek Rex Saddle" aria-autocomplete="list" aria-controls="sugg">
+    <div class="sugg" id="sugg" hidden></div>
+  </div>
+</div>
+<div id="v-crate" hidden>
+  <div class="searchrow">
+    <label for="cq" class="lbl" style="margin-bottom:4px">Crate, boss or creature name</label>
+    <input id="cq" type="search" autocomplete="off" placeholder="e.g. Island Cave Red, Dragon Hard, Alpha Rex">
+  </div>
+</div>
+
+<div class="filters">
+  <div class="frow"><span>Map</span><div class="chips" id="mapchips"></div></div>
+  <div class="frow"><span>Source</span><div class="chips" id="catchips"></div></div>
+  <div class="opts">
+    <label><input type="checkbox" id="anymap" checked> Show creature drops (any map)</label>
+    <label for="qm">Supply crate loot quality <input id="qm" type="number" min="0.1" max="100" step="0.1" value="1.5" inputmode="decimal" style="width:5.5em;font:15px 'IBM Plex Sans',sans-serif;min-height:40px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)"></label>
+    <label for="fq">Fishing loot quality <input id="fq" type="number" min="0.1" max="100" step="0.1" value="3" inputmode="decimal" style="width:5.5em;font:15px 'IBM Plex Sans',sans-serif;min-height:40px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)"></label>
+    <button class="chip" id="qreset" type="button">Server settings</button>
+    <label for="sort">Sort by <select id="sort"><option value="chance">Chance per crate</option><option value="quality">Best quality</option><option value="bp">Blueprint chance</option><option value="name">Name</option></select></label>
+  </div>
+</div>
+
+<main id="out"></main>
+
+<section class="about" id="about">
+  <h2>How the numbers work</h2>
+  <details>
+    <summary>Chance per crate</summary>
+    <p>Each crate rolls a number of item sets, each set rolls a number of entries, and each entry gives one or more items picked from its list by weight. The page multiplies those weights out exactly, including picks made without repeats, to give the chance that <em>one crate you open</em> contains the item at least once.</p>
+    <p>Where the game picks a random count (for example 1 to 3 sets, or 4 to 20 of an item), the lower figure assumes the fewest rolls and the higher figure the most rolls, so the true chance always sits inside the range shown. A single figure means the counts are fixed.</p>
+    <p>Per roll is the chance that a single entry roll in that crate lands on this item: set weight share × entry weight share × item weight share. Entries whose item weights are all zero are treated as equal picks, and a zero-weight entry is only picked once nothing else is left.</p>
+  </details>
+  <details>
+    <summary>Quality: crate multiplier and item pool</summary>
+    <p>Each entry has an item pool quality range. The crate then multiplies it: the low end by the crate's minimum multiplier and the high end by its maximum. The page uses Beacon's formula, final = pool × difficulty factor × (multiplier + (multiplier − 1) × 0.2), at official difficulty 5 (difficulty factor 2.5), and names the result with Beacon's tiers: Primitive 0.5, Ramshackle 3, Apprentice 5, Journeyman 8.7, Mastercraft 12.5, Ascendant 20 and above. The game names everything from 20 up Ascendant. Beacon splits that range further, and the page marks values at least double the Ascendant threshold (40+) as "Ascendant (high)": those are the rolls most likely to come out overcapped.</p>
+    <p>Beacon stores each entry's limits snapped down to a tier, so read "Journeyman → Ascendant" as: the worst roll is at least Journeyman, the best roll is at least Ascendant. The two boxes above hold the server's Supply Crate Loot quality (<code>SupplyCrateLootQualityMultiplier</code>, 1.5 on this server) and Fishing Loot quality (<code>FishingLootQualityMultiplier</code>, 3). The page multiplies the final quality value by them, which is how Beacon treats the setting; fishing rewards use the fishing value and everything else uses the supply crate value. ARK documents the supply crate setting for crates; if it doesn't affect creature drops or mission rewards, their quality will read high. Tier names describe the quality band only: whether a roll goes over the normal stat cap depends on the item's own stats and the server's stat clamps, which this page doesn't model. Servers on a difficulty other than 5 will also roll differently.</p>
+  </details>
+  <details>
+    <summary>Blueprints</summary>
+    <p>Blueprint chance is the entry's chance for the item to arrive as a blueprint instead of the item. Items that cannot be blueprints (resources, consumables and the like, per Beacon's blueprintable tag) always arrive as the item. "Chance of the blueprint" applies the same crate maths to blueprint results only.</p>
+  </details>
+  <details>
+    <summary>Data source and refreshing</summary>
+    <p id="srcinfo">Loot tables, crate names, maps, quality multipliers and item names come from Beacon's public data file for ARK: Survival Ascended (official content). The built-in snapshot is Beacon's official data as of the date shown at the top of the page.</p>
+    <p>When this page is hosted on its own website it downloads Beacon's latest data automatically (at most twice a day) and keeps it in your browser. Inside Claude, web requests from the page are blocked, so load the file by hand: download <a href="https://updates.usebeacon.app/v7/Complete.beacondata">Beacon's data file (about 13 MB)</a>, then choose it below.</p>
+    <div class="drop"><label class="btn" for="fbd" style="display:inline-flex;align-items:center">Load Beacon data file</label><input id="fbd" type="file" accept=".beacondata,application/octet-stream" hidden><span class="prog" id="fbdmsg"></span></div>
+    <p>Running a server with custom loot? Load its Game.ini. Every <code>ConfigOverrideSupplyCrateItems</code> line replaces that crate's table here (quality worked out with the crate's Beacon multipliers at difficulty 5). Clear it to go back to official loot.</p>
+    <div class="drop"><label class="btn" for="fini" style="display:inline-flex;align-items:center">Load Game.ini overrides</label><input id="fini" type="file" accept=".ini,.txt,text/plain" hidden><button class="btn" id="clearini" type="button">Clear overrides</button><span class="prog" id="finimsg"></span></div>
+  </details>
+  <p class="prog">Data: <a href="https://usebeacon.app">Beacon</a> by Thom McGrath. Map availability is Beacon's; creature drops appear on any map where that creature spawns.</p>
+</section>
+</div>
+
+<div class="dlg" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><div class="box"><header><div><h2 id="dlgt"></h2><div class="where" id="dlgs"></div></div><button class="btn" id="dlgx" type="button">Close</button></header><div id="dlgb"></div></div></div>
+
+<script src="data.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
