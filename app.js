@@ -247,7 +247,7 @@ function rowHTML(a, X) {
   const chance = zero ? 'Can\'t drop' : fmtRange(a.lo, a.hi);
   const bpTxt = !a.bpOK ? 'Not a blueprint item' : !a.canBP ? 'Item only' : (a.b0 === a.b1 ? fmtPct(a.b1) : fmtPct(a.b0) + '–' + fmtPct(a.b1));
   let s = '<details class="row" style="--crate:' + crateCol(c) + '" data-ci="' + ci + '"' + (S.open.has(key) ? ' open' : '') + '><summary>';
-  s += '<div><div class="cname">' + esc(c.label) + (c.ov ? ' <span class="badge ov">server ' + esc(c.ov) + '</span>' : '') + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></div>';
+  s += '<div><div class="cname">' + esc(c.label) + (c.ov ? ' <span class="badge ov">override' + (c.ov === 'append' ? ' (append)' : '') + '</span>' : '') + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></div>';
   s += '<div><span class="lbl">Chance per crate</span><span class="pct">' + chance + '</span><div class="track"><i style="width:' + (a.hi * 100).toFixed(2) + '%;background:var(--bar);opacity:.45"></i><i style="width:' + (a.lo * 100).toFixed(2) + '%;background:var(--bar)"></i></div></div>';
   s += '<div><span class="lbl">Quality</span><div class="qtxt">' + esc(qtext(a.t0, a.t1)) + '</div>' + (a.t1 > 0 ? ladder(a.t0, a.t1) : '') + '</div>';
   s += '<div><span class="lbl">Blueprint</span><span class="bpv">' + esc(bpTxt) + '</span></div>';
@@ -294,7 +294,7 @@ function renderItem() {
   const by = { chance: (a, b) => b.hi - a.hi || b.lo - a.lo, quality: (a, b) => b.t1 - a.t1 || b.hi - a.hi, bp: (a, b) => b.bhi - a.bhi || b.hi - a.hi, name: (a, b) => a.c.label < b.c.label ? -1 : 1 };
   shown.sort(by[S.sort] || by.chance);
   const best = shown.find(a => a.hi > 0);
-  let s = '<div class="itemhead"><div><h2>' + esc(it.label) + '</h2><div class="cls">' + esc(it.cls) + '</div><div style="margin-top:8px">' + (it.bp ? '<span class="badge bp">Can be a blueprint</span>' : '<span class="badge">Not blueprintable</span>') + '<span class="badge">' + all.length + ' source' + (all.length === 1 ? '' : 's') + '</span>' + (shown.length !== all.length ? '<span class="badge">' + shown.length + ' match filters</span>' : '') + '</div></div>';
+  let s = '<div class="itemhead"><div><h2>' + esc(it.label) + '</h2><div class="cls">' + esc(it.cls) + '</div><div class="badges">' + (it.bp ? '<span class="badge bp">Can be a blueprint</span>' : '<span class="badge">Not blueprintable</span>') + '<span class="badge">' + all.length + ' source' + (all.length === 1 ? '' : 's') + '</span>' + (shown.length !== all.length ? '<span class="badge">' + shown.length + ' match filters</span>' : '') + '</div></div>';
   s += '<div class="best">' + (best ? '<span class="num">' + fmtPct(best.hi) + '</span><small>best chance per crate: ' + esc(best.c.label) + '</small>' : '<small>No source matches the filters</small>') + '</div></div>';
   if (!shown.length) s += '<div class="empty">No source matches these filters. Clear a map, source or quality filter to see more.</div>';
   const pg = setPager(shown.length);
@@ -305,7 +305,7 @@ function renderCrates() {
   const q = $('cq').value.trim().toLowerCase();
   const list = DB.crates.map((c, i) => [c, i]).filter(([c]) => passes(c) && (!q || c.label.toLowerCase().includes(q) || c.cls.toLowerCase().includes(q)));
   const pg = setPager(list.length);
-  $('out').innerHTML = list.length ? '<p class="where">' + list.length + ' containers</p><div class="clist">' + list.slice(pg.start, pg.end).map(([c, i]) => '<button class="cbtn" type="button" data-crate="' + i + '" style="--crate:' + crateCol(c) + '"><div class="cname">' + esc(c.label) + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></button>').join('') + '</div>' : '<div class="empty">No containers match.</div>';
+  $('out').innerHTML = list.length ? '<p class="where ccount">' + list.length + ' containers</p><div class="clist">' + list.slice(pg.start, pg.end).map(([c, i]) => '<button class="cbtn" type="button" data-crate="' + i + '" style="--crate:' + crateCol(c) + '"><div class="cname">' + esc(c.label) + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></button>').join('') + '</div>' : '<div class="empty">No containers match.</div>';
 }
 // ---------- pagination ----------
 const PAGE_SIZES = [10, 20, 50];
@@ -451,8 +451,20 @@ $('cursed').addEventListener('change', () => { S.cursed = $('cursed').checked; s
 $('pager').addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (!b || b.disabled) return; S.page = +b.dataset.page; render(); $('out').scrollIntoView({ block: 'start' }); });
 $('pager').addEventListener('change', e => { if (e.target.id !== 'psize') return; S.psize = +e.target.value; store.set('psize', S.psize); S.page = 0; render(); $('psize').focus(); });
 $('anymap').addEventListener('change', () => { S.anymap = $('anymap').checked; store.set('anymap', S.anymap); render(); });
-for (const [id, k] of [['qm', 'qm'], ['fq', 'fq']]) $(id).addEventListener('change', () => { const v = parseFloat($(id).value); S[k] = isFinite(v) && v > 0 ? v : 1; $(id).value = S[k]; store.set(k + '2', S[k]); setStatus(); render(); });
-$('qreset').addEventListener('click', () => { S.qm = SERVER_QM; S.fq = SERVER_FQ; store.set('qm2', S.qm); store.set('fq2', S.fq); renderChips(); setStatus(); render(); });
+// Custom quality rates save as you type (debounced); an empty or invalid box snaps back to the last saved value on blur.
+let rateTimer = 0, savedTimer = 0;
+function flashSaved() { const el = $('saved'); el.classList.add('on'); clearTimeout(savedTimer); savedTimer = setTimeout(() => el.classList.remove('on'), 1600); }
+for (const k of ['qm', 'fq']) {
+  const el = $(k);
+  const commit = () => {
+    clearTimeout(rateTimer);
+    const v = parseFloat(el.value);
+    if (!isFinite(v) || v <= 0 || v === S[k]) return false;
+    S[k] = v; store.set(k + '2', v); setStatus(); render(); flashSaved(); return true;
+  };
+  el.addEventListener('input', () => { clearTimeout(rateTimer); rateTimer = setTimeout(commit, 300); });
+  el.addEventListener('change', () => { commit(); const v = parseFloat(el.value); if (!isFinite(v) || v <= 0) el.value = S[k]; });
+}
 $('sort').addEventListener('change', () => { S.sort = $('sort').value; store.set('sort', S.sort); render(); });
 $('cq').addEventListener('input', () => render());
 for (const [id, tab] of [['t-item', 'item'], ['t-crate', 'crate']]) $(id).addEventListener('click', () => { S.tab = tab; $('t-item').setAttribute('aria-selected', tab === 'item'); $('t-crate').setAttribute('aria-selected', tab === 'crate'); $('v-item').hidden = tab !== 'item'; $('v-crate').hidden = tab !== 'crate'; render(); });
