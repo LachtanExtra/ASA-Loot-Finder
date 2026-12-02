@@ -170,10 +170,13 @@ const arr = v => Array.isArray(v) ? v : v == null ? [] : [v];
 const num = (v, d) => typeof v === 'number' ? v : d;
 const bool = (v, d) => typeof v === 'boolean' ? v : d;
 function classFromPath(x) { x = String(x).replace(/^BlueprintGeneratedClass'|'$/g, '').replace(/^"|"$/g, ''); const last = x.includes('.') ? x.slice(x.lastIndexOf('.') + 1) : x.slice(x.lastIndexOf('/') + 1); return /_C$/.test(last) ? last : last + '_C'; }
-function parseIni(text) {
+// Async so a very long paste/file doesn't freeze the page: yields to the browser every ~30 ms.
+async function parseIni(text, onProgress) {
   const crates = [], errors = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
+  const lines = text.split(/\r?\n/); let last = performance.now();
+  for (let li = 0; li < lines.length; li++) {
+    if (performance.now() - last > 30) { if (onProgress) onProgress(li, lines.length); await new Promise(r => setTimeout(r)); last = performance.now(); }
+    const line = lines[li].trim().replace(/^﻿/, '');
     if (!/^ConfigOverrideSupplyCrateItems\s*=/i.test(line)) continue;
     try {
       const body = line.slice(line.indexOf('=') + 1);
@@ -187,13 +190,13 @@ function parseIni(text) {
       }) }));
       const i = crates.findIndex(c => c.cls === cls); const o = { cls, minS: num(d.MinItemSets, 1), maxS: num(d.MaxItemSets, 1), u: bool(d.bSetsRandomWithoutReplacement, true), append: bool(d.bAppendItemSets, false), sets };
       if (i >= 0) crates[i] = o; else crates.push(o);
-    } catch (e) { errors.push(e.message); }
+    } catch (e) { errors.push('line ' + (li + 1) + ': ' + e.message); }
   }
   return { crates, errors };
 }
 
 // ---------- state ----------
-const S = { qm: store.get('qm2', SERVER_QM), fq: store.get('fq2', SERVER_FQ), item: -1, maps: new Set(store.get('maps', [])), cats: new Set(store.get('cats', [])), anymap: store.get('anymap', true), sort: store.get('sort', 'chance'), tab: 'item', open: new Set() };
+const S = { qm: store.get('qm2', SERVER_QM), fq: store.get('fq2', SERVER_FQ), item: -1, maps: new Set(store.get('maps', [])), cats: new Set(store.get('cats', [])), anymap: store.get('anymap', true), sort: store.get('sort', 'chance'), minQ: store.get('minq', 0), page: 0, psize: store.get('psize', 20), sig: '', cursed: store.get('cursed', false), tab: 'item', open: new Set() };
 const mapMask = () => { let m = 0; for (const x of S.maps) m |= x; return m; };
 function mapsText(c) {
   if (c.avail === ALL) return c.d.cat === 'Creatures' ? 'Any map where it spawns' : 'All maps';
@@ -233,6 +236,9 @@ function ladder(t0, t1) {
   let h = ''; for (let i = 1; i <= 7; i++) h += cell(i); return '<div class="ladder" aria-hidden="true">' + h + '</div>';
 }
 const qtext = (t0, t1) => { if (t1 <= 0) return 'No quality roll'; const lo = TN[Math.max(t0, 1)]; return lo === TN[t1] ? lo : lo + ' → ' + TN[t1]; };
+const isCursed = it => /_Cursed/i.test(it.cls) || /^Cursed /i.test(it.label);
+// Quality filter: minimum best-case tier a source must be able to give (TB index). 0 = any.
+const QFILTERS = [[0, 'Any'], [2, 'Ramshackle'], [3, 'Apprentice'], [4, 'Journeyman'], [5, 'Mastercraft & Ascendant']];
 const crateCol = c => CRATE_COL[c.color] || '#888';
 
 function rowHTML(a, X) {
@@ -281,25 +287,47 @@ function detHTML(a, X) {
 function renderItem() {
   const out = $('out');
   const X = S.item;
-  if (X < 0) { out.innerHTML = '<div class="empty">Search for an item to see every crate, boss and creature that can give it.</div>'; return; }
+  if (X < 0) { out.innerHTML = '<div class="empty">Search for an item to see every crate, boss and creature that can give it.</div>'; setPager(0); return; }
   const it = DB.items[X];
   const all = DB.sources[X].map(ci => DB.crates[ci]);
-  const shown = all.filter(passes).map(c => analyse(c, X));
+  const shown = all.filter(passes).map(c => analyse(c, X)).filter(a => !S.minQ || a.t1 >= S.minQ);
   const by = { chance: (a, b) => b.hi - a.hi || b.lo - a.lo, quality: (a, b) => b.t1 - a.t1 || b.hi - a.hi, bp: (a, b) => b.bhi - a.bhi || b.hi - a.hi, name: (a, b) => a.c.label < b.c.label ? -1 : 1 };
   shown.sort(by[S.sort] || by.chance);
   const best = shown.find(a => a.hi > 0);
   let s = '<div class="itemhead"><div><h2>' + esc(it.label) + '</h2><div class="cls">' + esc(it.cls) + '</div><div style="margin-top:8px">' + (it.bp ? '<span class="badge bp">Can be a blueprint</span>' : '<span class="badge">Not blueprintable</span>') + '<span class="badge">' + all.length + ' source' + (all.length === 1 ? '' : 's') + '</span>' + (shown.length !== all.length ? '<span class="badge">' + shown.length + ' match filters</span>' : '') + '</div></div>';
   s += '<div class="best">' + (best ? '<span class="num">' + fmtPct(best.hi) + '</span><small>best chance per crate: ' + esc(best.c.label) + '</small>' : '<small>No source matches the filters</small>') + '</div></div>';
-  if (!shown.length) s += '<div class="empty">No source matches these filters. Clear a map or source filter to see more.</div>';
-  s += '<div class="rows">' + shown.map(a => rowHTML(a, X)).join('') + '</div>';
+  if (!shown.length) s += '<div class="empty">No source matches these filters. Clear a map, source or quality filter to see more.</div>';
+  const pg = setPager(shown.length);
+  s += '<div class="rows">' + shown.slice(pg.start, pg.end).map(a => rowHTML(a, X)).join('') + '</div>';
   out.innerHTML = s;
 }
 function renderCrates() {
   const q = $('cq').value.trim().toLowerCase();
   const list = DB.crates.map((c, i) => [c, i]).filter(([c]) => passes(c) && (!q || c.label.toLowerCase().includes(q) || c.cls.toLowerCase().includes(q)));
-  $('out').innerHTML = list.length ? '<p class="where">' + list.length + ' containers</p><div class="clist">' + list.map(([c, i]) => '<button class="cbtn" type="button" data-crate="' + i + '" style="--crate:' + crateCol(c) + '"><div class="cname">' + esc(c.label) + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></button>').join('') + '</div>' : '<div class="empty">No containers match.</div>';
+  const pg = setPager(list.length);
+  $('out').innerHTML = list.length ? '<p class="where">' + list.length + ' containers</p><div class="clist">' + list.slice(pg.start, pg.end).map(([c, i]) => '<button class="cbtn" type="button" data-crate="' + i + '" style="--crate:' + crateCol(c) + '"><div class="cname">' + esc(c.label) + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></button>').join('') + '</div>' : '<div class="empty">No containers match.</div>';
 }
-function render() { S.tab === 'item' ? renderItem() : renderCrates(); }
+// ---------- pagination ----------
+const PAGE_SIZES = [10, 20, 50];
+function setPager(total) {
+  const size = PAGE_SIZES.includes(S.psize) ? S.psize : 20, pages = Math.max(1, Math.ceil(total / size));
+  S.page = Math.max(0, Math.min(S.page, pages - 1));
+  const start = S.page * size, end = Math.min(total, start + size), box = $('pager');
+  if (!total) { box.hidden = true; box.innerHTML = ''; return { start: 0, end: 0 }; }
+  box.hidden = false;
+  box.innerHTML = '<span class="pinfo" aria-live="polite">Showing ' + (start + 1) + '–' + end + ' of ' + total + '</span>' +
+    '<button class="btn" type="button" data-page="' + (S.page - 1) + '"' + (S.page === 0 ? ' disabled' : '') + '>Previous</button>' +
+    '<span class="pinfo">Page ' + (S.page + 1) + ' of ' + pages + '</span>' +
+    '<button class="btn" type="button" data-page="' + (S.page + 1) + '"' + (S.page >= pages - 1 ? ' disabled' : '') + '>Next</button>' +
+    '<label for="psize">Per page <select id="psize">' + PAGE_SIZES.map(n => '<option value="' + n + '"' + (n === size ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>';
+  return { start, end };
+}
+// Go back to page 1 whenever what is being listed changes (item, filters, sort, search, data); paging itself keeps the page.
+function pageSig() { return JSON.stringify([S.tab, S.item, [...S.maps], [...S.cats], S.anymap, S.qm, S.fq, S.sort, S.minQ, S.tab === 'crate' ? $('cq').value : '', DB.ts, DB.ovCount]); }
+function render() {
+  const sig = pageSig(); if (sig !== S.sig) { S.sig = sig; S.page = 0; }
+  S.tab === 'item' ? renderItem() : renderCrates();
+}
 
 function openCrate(ci) {
   const c = DB.crates[ci], X = S.tab === 'item' ? S.item : -1;
@@ -330,6 +358,7 @@ function searchItems(q) {
   const res = [];
   DB.items.forEach((it, i) => {
     if (!DB.sources[i].length) return;
+    if (S.cursed && !isCursed(it)) return;
     const L = it.label.toLowerCase(), C = it.cls.toLowerCase();
     if (!terms.every(t => L.includes(t) || C.includes(t))) return;
     const score = (L === q ? 0 : L.startsWith(q) ? 1 : L.includes(q) ? 2 : 3);
@@ -361,6 +390,8 @@ function renderChips() {
   const mc = $('mapchips');
   mc.innerHTML = '<button class="chip" type="button" data-map="0" aria-pressed="' + (S.maps.size === 0) + '">All</button>' + DB.maps.map(m => '<button class="chip" type="button" data-map="' + m[1] + '" aria-pressed="' + S.maps.has(m[1]) + '">' + esc(m[0]) + '</button>').join('');
   $('catchips').innerHTML = '<button class="chip" type="button" data-cat="" aria-pressed="' + (S.cats.size === 0) + '">All</button>' + CATS.map(c => '<button class="chip" type="button" data-cat="' + esc(c) + '" aria-pressed="' + S.cats.has(c) + '">' + esc(c) + '</button>').join('');
+  $('qchips').innerHTML = QFILTERS.map(f => '<button class="chip" type="button" data-tier="' + f[0] + '" aria-pressed="' + (S.minQ === f[0]) + '">' + esc(f[1]) + '</button>').join('');
+  $('cursed').checked = S.cursed;
   $('anymap').checked = S.anymap; $('sort').value = S.sort; $('qm').value = S.qm; $('fq').value = S.fq;
 }
 
@@ -408,6 +439,7 @@ document.addEventListener('click', e => {
   const cr = e.target.closest('[data-crate]'); if (cr) { openCrate(+cr.dataset.crate); return; }
   const m = e.target.closest('[data-map]'); if (m) { const v = +m.dataset.map; if (!v) S.maps.clear(); else S.maps.has(v) ? S.maps.delete(v) : S.maps.add(v); store.set('maps', [...S.maps]); renderChips(); render(); return; }
   const ct = e.target.closest('[data-cat]'); if (ct) { const v = ct.dataset.cat; if (!v) S.cats.clear(); else S.cats.has(v) ? S.cats.delete(v) : S.cats.add(v); store.set('cats', [...S.cats]); renderChips(); render(); return; }
+  const qt = e.target.closest('[data-tier]'); if (qt) { S.minQ = +qt.dataset.tier; store.set('minq', S.minQ); renderChips(); render(); return; }
   if (!e.target.closest('.searchrow')) $('sugg').hidden = true;
 });
 $('out').addEventListener('toggle', e => {
@@ -415,6 +447,9 @@ $('out').addEventListener('toggle', e => {
   const ci = +d.dataset.ci;
   if (d.open) { S.open.add(ci); const det = d.querySelector('.det'); if (!det.innerHTML) det.innerHTML = detHTML(analyse(DB.crates[ci], S.item), S.item); } else S.open.delete(ci);
 }, true);
+$('cursed').addEventListener('change', () => { S.cursed = $('cursed').checked; store.set('cursed', S.cursed); if (!$('sugg').hidden) showSugg(); });
+$('pager').addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (!b || b.disabled) return; S.page = +b.dataset.page; render(); $('out').scrollIntoView({ block: 'start' }); });
+$('pager').addEventListener('change', e => { if (e.target.id !== 'psize') return; S.psize = +e.target.value; store.set('psize', S.psize); S.page = 0; render(); $('psize').focus(); });
 $('anymap').addEventListener('change', () => { S.anymap = $('anymap').checked; store.set('anymap', S.anymap); render(); });
 for (const [id, k] of [['qm', 'qm'], ['fq', 'fq']]) $(id).addEventListener('change', () => { const v = parseFloat($(id).value); S[k] = isFinite(v) && v > 0 ? v : 1; $(id).value = S[k]; store.set(k + '2', S[k]); setStatus(); render(); });
 $('qreset').addEventListener('click', () => { S.qm = SERVER_QM; S.fq = SERVER_FQ; store.set('qm2', S.qm); store.set('fq2', S.fq); renderChips(); setStatus(); render(); });
@@ -432,11 +467,35 @@ $('fbd').addEventListener('change', async () => {
   catch (e) { $('fbdmsg').textContent = 'Could not read that file: ' + e.message; }
   $('fbd').value = '';
 });
+// Decode a file as text; Windows tools sometimes save Game.ini as UTF-16.
+async function fileText(f) {
+  const b = new Uint8Array(await f.arrayBuffer());
+  if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder('utf-16be').decode(b);
+  return new TextDecoder('utf-8').decode(b);
+}
+let ovBusy = false;
+async function loadOverrides(text) {
+  if (ovBusy) return false; ovBusy = true;
+  const msg = $('finimsg'), btns = [$('pasteini'), $('clearini')]; btns.forEach(b => b.disabled = true);
+  try {
+    msg.textContent = 'Reading overrides…';
+    const res = await parseIni(text, (i, n) => { msg.textContent = 'Reading overrides… ' + Math.round(i / n * 100) + '%'; });
+    if (!res.crates.length) throw new Error('no ConfigOverrideSupplyCrateItems lines found' + (res.errors.length ? ' that could be read (' + res.errors[0] + ')' : ''));
+    OV = { crates: res.crates }; await idb.set('ov', OV); build(); setStatus(); render();
+    msg.textContent = res.crates.length + ' crate override' + (res.crates.length === 1 ? '' : 's') + ' loaded' + (res.errors.length ? '; ' + res.errors.length + ' line' + (res.errors.length === 1 ? '' : 's') + ' skipped (' + res.errors.slice(0, 3).join('; ') + (res.errors.length > 3 ? '; …' : '') + ')' : '') + '.';
+    return true;
+  } catch (e) { msg.textContent = 'Could not read those overrides: ' + e.message; return false; }
+  finally { ovBusy = false; btns.forEach(b => b.disabled = false); }
+}
 $('fini').addEventListener('change', async () => {
   const f = $('fini').files[0]; if (!f) return;
-  try { const res = parseIni(await f.text()); if (!res.crates.length) throw new Error('no ConfigOverrideSupplyCrateItems lines found'); OV = { crates: res.crates }; await idb.set('ov', OV); build(); setStatus(); render(); $('finimsg').textContent = res.crates.length + ' crate overrides loaded' + (res.errors.length ? '; ' + res.errors.length + ' lines skipped' : '') + '.'; }
-  catch (e) { $('finimsg').textContent = 'Could not read that file: ' + e.message; }
+  try { await loadOverrides(await fileText(f)); } catch (e) { $('finimsg').textContent = 'Could not read that file: ' + e.message; }
   $('fini').value = '';
+});
+$('pasteini').addEventListener('click', async () => {
+  const t = $('pastetxt').value; if (!t.trim()) { $('finimsg').textContent = 'Paste your ConfigOverrideSupplyCrateItems lines into the box first.'; return; }
+  if (await loadOverrides(t)) $('pastetxt').value = '';
 });
 $('clearini').addEventListener('click', async () => { OV = null; await idb.del('ov'); build(); setStatus(); render(); $('finimsg').textContent = 'Overrides cleared.'; });
 
