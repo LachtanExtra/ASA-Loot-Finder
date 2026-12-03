@@ -398,8 +398,26 @@ function renderChips() {
 // ---------- status & loading ----------
 function setStatus(extra) {
   const d = new Date(DB.ts * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  $('status').innerHTML = '<span>Data: <b>' + (DB.src === 'live' ? 'Beacon live data' : 'Beacon snapshot') + '</b> from ' + esc(d) + ' · ' + DB.crates.length + ' containers · ' + DB.items.length + ' items' + (DB.ovCount ? ' · <b>' + DB.ovCount + ' server overrides</b>' : '') + ' · loot quality <b>×' + fmtNum(S.qm) + '</b>, fishing <b>×' + fmtNum(S.fq) + '</b>' + '</span>' + (extra ? '<span>' + extra + '</span>' : '');
+  $('status').innerHTML = '<span><b>Beacon data</b> from ' + esc(d) + '<span id="checked"></span> · ' + DB.crates.length + ' containers · ' + DB.items.length + ' items' + (DB.ovCount ? ' · <b>' + DB.ovCount + ' server overrides</b>' : '') + '</span>' + (extra ? '<span>' + extra + '</span>' : '');
+  showChecked();
 }
+// When the page last asked Beacon for new data (successful checks only); refreshed every 30 s.
+function agoText(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return m + ' min ago';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + ' h ago';
+  const days = Math.floor(h / 24);
+  return days === 1 ? 'yesterday' : days < 7 ? days + ' days ago' : new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function showChecked() {
+  const el = $('checked'); if (!el) return;
+  const last = store.get('lastCheck', 0);
+  el.textContent = last ? ', checked ' + agoText(last) : ', not checked yet';
+  el.title = last ? 'Last checked with Beacon: ' + new Date(last).toLocaleString('en-GB') : '';
+}
+setInterval(showChecked, 30000);
 function apply(raw) { RAW = raw; build(); renderChips(); setStatus(); if (S.item >= 0 && S.itemCls) { const i = DB.items.findIndex(it => it.cls === S.itemCls); S.item = i; } render(); }
 async function liveCheck(force) {
   const btn = $('refresh'); btn.disabled = true;
@@ -411,7 +429,7 @@ async function liveCheck(force) {
     store.set('lastCheck', Date.now());
     const f = meta.files && meta.files[0]; if (!f) { setStatus('Beacon returned no data file.'); return; }
     const cached = await idb.get('live');
-    if (!force && cached && cached.key === f.url) { setStatus('Up to date with Beacon.'); return; }
+    if (!force && cached && cached.key === f.url) { setStatus(); return; }
     const r = await fetch(f.url); if (!r.ok) throw new Error('download failed (HTTP ' + r.status + ')');
     const total = f.size || +r.headers.get('content-length') || 0, reader = r.body.getReader(), parts = []; let got = 0;
     for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; setStatus('Downloading Beacon data ' + (got / 1048576).toFixed(1) + (total ? ' of ' + (total / 1048576).toFixed(1) : '') + ' MB…'); }
@@ -419,7 +437,7 @@ async function liveCheck(force) {
     setStatus('Reading Beacon data…');
     const raw = await readBeaconBuffer(buf);
     await idb.set('live', { key: f.url, raw });
-    apply(raw); setStatus('Updated from Beacon.');
+    apply(raw);
   } catch (e) { setStatus('Update failed: ' + esc(e.message)); }
   finally { btn.disabled = false; }
 }
@@ -472,6 +490,7 @@ $('dlgx').addEventListener('click', () => $('dlg').classList.remove('open'));
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) $('dlg').classList.remove('open'); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('dlg').classList.remove('open'); });
 $('refresh').addEventListener('click', () => liveCheck(true));
+$('manageov').addEventListener('click', () => { $('datasrc').open = true; $('overrides').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); });
 window.addEventListener('hashchange', () => { if (DB) fromHash(); });
 $('fbd').addEventListener('change', async () => {
   const f = $('fbd').files[0]; if (!f) return; $('fbdmsg').textContent = 'Reading ' + f.name + '…';

@@ -36,8 +36,10 @@ a:hover{text-decoration-thickness:2px}
 .wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw)}
 
 /* header */
-header.top{padding:28px 0 20px;display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;justify-content:space-between}
-header.top h1{margin-bottom:6px}
+header.top{padding:28px 0 20px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:start}
+header.top h1{grid-column:1/-1}
+/* the button is centred on the first line of the status text and never moves when that text wraps */
+header.top .actions{margin-top:calc((13px * 1.55 - var(--h)) / 2)}
 .status{font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
 .status b{color:var(--ink);font-weight:600}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
@@ -53,7 +55,8 @@ header.top h1{margin-bottom:6px}
 :is(.btn,.chip,.tab,.cbtn,summary):focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 
 /* tabs: segmented control */
-.tabs{display:inline-flex;gap:4px;padding:4px;margin:0 0 16px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
+.navrow{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:0 0 16px}
+.tabs{display:inline-flex;gap:4px;padding:4px;margin:0;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
 .tab{font:600 15px "Chakra Petch",sans-serif;padding:0 18px;min-height:38px;border-radius:8px;border:0;background:transparent;color:var(--mute);cursor:pointer;transition:background var(--ease),color var(--ease)}
 .tab:hover{color:var(--ink);background:var(--hover)}
 .tab[aria-selected=true]{background:var(--panel2);color:var(--acc);box-shadow:inset 0 0 0 1px var(--line2)}
@@ -199,7 +202,8 @@ code{overflow-wrap:anywhere;font-size:.9em;padding:1px 5px;border-radius:4px;bac
 .dlg .box>header{display:flex;justify-content:space-between;gap:16px;align-items:start;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--line)}
 
 @media(max-width:760px){
-  header.top{padding-top:20px}
+  header.top{padding-top:20px;grid-template-columns:1fr}
+  header.top .actions{margin-top:8px}
   .frow{grid-template-columns:1fr;gap:6px}
   .frow>span{line-height:1.4}
   .settings{flex-direction:column;align-items:stretch}
@@ -216,19 +220,20 @@ code{overflow-wrap:anywhere;font-size:.9em;padding:1px 5px;border-radius:4px;bac
 <body>
 <div class="wrap">
 <header class="top">
-  <div>
-    <h1>ASA loot lookup</h1>
-    <div class="status" id="status">Loading loot data…</div>
-  </div>
+  <h1>ASA loot lookup</h1>
+  <div class="status" id="status">Loading loot data…</div>
   <div class="actions">
     <button class="btn pri" id="install" type="button" hidden>Install app</button>
     <button class="btn" id="refresh" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>Check for data updates</button>
   </div>
 </header>
 
+<div class="navrow">
 <div class="tabs" role="tablist">
   <button class="tab" role="tab" id="t-item" aria-selected="true" type="button">Find an item</button>
   <button class="tab" role="tab" id="t-crate" aria-selected="false" type="button">Browse crates</button>
+</div>
+<button class="btn" id="manageov" type="button" aria-controls="datasrc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Manage overrides</button>
 </div>
 
 <div id="v-item">
@@ -289,12 +294,12 @@ code{overflow-wrap:anywhere;font-size:.9em;padding:1px 5px;border-radius:4px;bac
     <summary>Blueprints</summary>
     <p>Blueprint chance is the entry's chance for the item to arrive as a blueprint instead of the item. Items that cannot be blueprints (resources, consumables and the like, per Beacon's blueprintable tag) always arrive as the item. "Chance of the blueprint" applies the same crate maths to blueprint results only.</p>
   </details>
-  <details>
+  <details id="datasrc">
     <summary>Data source and refreshing</summary>
     <p id="srcinfo">Loot tables, crate names, maps, quality multipliers and item names come from Beacon's public data file for ARK: Survival Ascended (official content). The built-in snapshot is Beacon's official data as of the date shown at the top of the page.</p>
     <p>When this page is hosted on its own website it downloads Beacon's latest data automatically (at most twice a day) and keeps it in your browser. Inside Claude, web requests from the page are blocked, so load the file by hand: download <a href="https://updates.usebeacon.app/v7/Complete.beacondata">Beacon's data file (about 13 MB)</a>, then choose it below.</p>
     <div class="drop"><label class="btn" for="fbd">Load Beacon data file</label><input id="fbd" type="file" accept=".beacondata,application/octet-stream" hidden><span class="prog" id="fbdmsg"></span></div>
-    <p>Running a server with custom loot? Load its Game.ini. Every <code>ConfigOverrideSupplyCrateItems</code> line replaces that crate's table here (quality worked out with the crate's Beacon multipliers at difficulty 5). Clear it to go back to official loot.</p>
+    <p id="overrides">Running a server with custom loot? Load its Game.ini. Every <code>ConfigOverrideSupplyCrateItems</code> line replaces that crate's table here (quality worked out with the crate's Beacon multipliers at difficulty 5). Clear it to go back to official loot.</p>
     <div class="drop"><label class="btn" for="fini">Load Game.ini overrides</label><input id="fini" type="file" accept=".ini,.txt,text/plain" hidden><button class="btn" id="clearini" type="button">Clear overrides</button><span class="prog" id="finimsg"></span></div>
     <label for="pastetxt" class="plabel">Or paste override lines (any length; only <code>ConfigOverrideSupplyCrateItems=</code> lines are used, everything else is ignored)</label>
     <textarea id="pastetxt" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="ConfigOverrideSupplyCrateItems=(SupplyCrateClassString=&quot;SupplyCrate_Level25_Double_C&quot;,MinItemSets=1,…)"></textarea>
