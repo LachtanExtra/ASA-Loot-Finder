@@ -73,8 +73,45 @@ function describe(c) {
   return { cat: 'Other', where: 'Varies', text: L + '.' };
 }
 
+// ---------- creature maps ----------
+// Beacon marks nearly every creature drop as "all maps", but its creature list says where each one spawns, so a
+// drop takes its maps from the creature it is named after. This table is only for drops whose label isn't a
+// creature name. Drops found in neither (Small Carnivores, treasure map carriers, player ships) stay on any map.
+const DDIC = 'DinoDropInventoryComponent_';
+const DROP_CREATURES = {
+  TOF_ShipLoot_C: ['Pirate Brigantine'],
+  TOF_ShipLoot_Miniboss_C: ['Pirate Brigantine Miniboss'],
+  TOF_ShipLoot_Trireme_C: ['Pirate Trireme'],
+  TOF_ShipLoot_SmallFleet_C: ['Pirate Fleet Admiral Brigantine Small', 'Pirate Fleet Admiral Trireme Small'],
+  TOF_ShipLoot_MediumFleet_C: ['Pirate Fleet Admiral Brigantine Medium', 'Pirate Fleet Admiral Trireme Medium'],
+  TOF_ShipLoot_LargeFleet_C: ['Pirate Fleet Admiral Brigantine Large', 'Pirate Fleet Admiral Trireme Large'],
+  [DDIC + 'Corrupted_Huge_C']: ['Corrupted Paraceratherium', 'Corrupted Reaper King', 'Enraged Corrupted Triceratops'],
+  [DDIC + 'Carnivore_Deathworm_C']: ['Deathworm', 'Iceworm Male', 'Iceworm Queen'],
+  [DDIC + 'Carnivore_Huge_C']: ['Magmasaur'],
+  [DDIC + 'Fireworks_C']: ['Mosasaurus', 'Plesiosaur'],
+  [DDIC + 'Rhino_C']: ['Woolly Rhino'],
+  [DDIC + 'SpiderL_Val_C']: ['Broodmother (Valguero)'],
+  [DDIC + 'Carnivore_Huge_Spino_C']: ['Spinosaurus', 'Aberrant Spino', 'X-Spino'],
+  [DDIC + 'Carnivore_Large_Sarco_C']: ['Sarcosuchus', 'Aberrant Sarco'],
+  [DDIC + 'Dragon_Hydra_C']: ['Khoron'],
+  [DDIC + 'Dragon_HydraToxic_C']: ['Khoron'],
+  [DDIC + 'DragonScale_HydraQuartz_C']: ['Alpha Khoron'],
+  [DDIC + 'DragonScale_HydraToxic_C']: ['Alpha Khoron'],
+  [DDIC + 'Carnivore_MegaCarno_Skel_C']: ['Skeletal Carnotaurus'],
+  [DDIC + 'Carnivore_Mega_Raptor_Skel_C']: ['Skeletal Raptor'],
+  [DDIC + 'Carnivore_Huge_MegaFireWyvern_Bone_C']: ['Skeletal Bone Fire Wyvern'],
+  [DDIC + 'Carnivore_Huge_Giga_Bone_C']: ['Skeletal Giganotosaurus']
+};
+// Regional variants are taken to share the base creature's drop, so a Rex drop also counts where only Aberrant or X- ones live.
+const VARIANTS = ['', 'Aberrant ', 'X-', 'Lost '];
+function creatureMaps(c, spawns) {
+  let m = 0;
+  for (const n of DROP_CREATURES[c.cls] || c.label.split(' / ')) for (const v of VARIANTS) m |= spawns.get((v + n).toLowerCase()) || 0;
+  return m || c.avail;
+}
+
 // ---------- model ----------
-let RAW = null, OV = null, DB = null;
+let RAW = null, SNAP = null, OV = null, DB = null;
 function build() {
   const items = RAW.items.map(i => ({ cls: i[0], label: i[1] || pretty(i[0]), bp: !!i[2] }));
   const iidx = new Map(items.map((it, i) => [it.cls, i]));
@@ -82,6 +119,9 @@ function build() {
   const poolKey = new Map();
   const addPool = opts => { const k = JSON.stringify(opts); if (!poolKey.has(k)) { poolKey.set(k, pool.length); pool.push(opts); } return poolKey.get(k); };
   const crates = RAW.crates.map(c => ({ cls: c[0], label: c[1], avail: c[2], mmin: c[3], mmax: c[4], tags: new Set(String(c[5]).split(' ').filter(Boolean)), color: c[6], exp: !!c[7], minS: c[8], maxS: c[9], u: !!c[10], sets: c[11].map(s => ({ label: s[0], min: s[1], max: s[2], w: s[3], u: !!s[4], entries: s[5].map(e => ({ w: e[0], qmin: e[1], qmax: e[2], t0: e[3], t1: e[4], bp: e[5], single: !!e[6], o: e[7] })) })) }));
+  // data cached by an older version of this page has no creature list, so use the snapshot's
+  const spawns = new Map((RAW.creatures || (SNAP && SNAP.creatures) || []).map(([n, m]) => [n.toLowerCase(), m]));
+  for (const c of crates) if (c.tags.has('dino')) c.avail = creatureMaps(c, spawns);
   const byCls = new Map(crates.map((c, i) => [c.cls, i]));
   let ovCount = 0;
   if (OV) for (const o of OV.crates) {
@@ -134,7 +174,9 @@ function beaconToRaw(files) {
   }
   crates.sort((a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
   const maps = (pay.maps || []).slice().sort((a, b) => (b.isOfficial - a.isOfficial) || (a.sortOrder - b.sortOrder)).map(m => [m.label, m.mask]);
-  return { ts: man.timestamp || Math.floor(Date.now() / 1000), src: 'live', maps, items, pool, crates };
+  // creature name -> maps it spawns on; same-named variants are merged
+  const spawn = {}; for (const c of pay.creatures || []) spawn[c.label] = (spawn[c.label] || 0) | c.availability;
+  return { ts: man.timestamp || Math.floor(Date.now() / 1000), src: 'live', maps, creatures: Object.entries(spawn), items, pool, crates };
 }
 async function readBeaconBuffer(buf) { return beaconToRaw(untar(await gunzip(buf))); }
 
@@ -202,13 +244,14 @@ function mapsText(c) {
   if (c.avail === ALL) return c.d.cat === 'Creatures' ? 'Any map where it spawns' : 'All maps';
   if (!c.avail) return 'Maps unknown';
   const names = DB.maps.filter(m => c.avail & m[1]).map(m => m[0]);
+  if (names.length === DB.maps.length) return 'All maps';
   let known = 0; for (const m of DB.maps) known |= m[1];
   if (c.avail & ~known) names.push('other maps');
   return names.join(', ');
 }
 function passes(c) {
   if (S.cats.size && !S.cats.has(c.d.cat)) return false;
-  if (c.avail === ALL) return S.anymap;
+  if (!S.anymap && c.d.cat === 'Creatures') return false;
   const m = mapMask();
   return !m || (c.avail & m) !== 0;
 }
@@ -544,6 +587,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) { try {
     if (!snapRaw) { const r = await fetch('data.json'); if (!r.ok) throw new Error('HTTP ' + r.status); snapRaw = await r.json(); }
     const cached = await idb.get('live');
     const ov = await idb.get('ov'); if (ov && ov.crates) OV = ov;
+    SNAP = snapRaw;
     RAW = (cached && cached.raw && cached.raw.ts > snapRaw.ts) ? cached.raw : snapRaw;
     build(); renderChips(); setStatus();
     if (!fromHash()) render();
