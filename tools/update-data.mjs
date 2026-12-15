@@ -46,7 +46,9 @@ function beaconToRaw(files) {
   }
   crates.sort((a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
   const maps = (pay.maps || []).slice().sort((a, b) => (b.isOfficial - a.isOfficial) || (a.sortOrder - b.sortOrder)).map(m => [m.label, m.mask]);
-  return { ts: man.timestamp || Math.floor(Date.now() / 1000), src: 'live', maps, items, pool, crates };
+  // creature name -> maps it spawns on; same-named variants are merged
+  const spawn = {}; for (const c of pay.creatures || []) spawn[c.label] = (spawn[c.label] || 0) | c.availability;
+  return { ts: man.timestamp || Math.floor(Date.now() / 1000), src: 'live', maps, creatures: Object.entries(spawn), items, pool, crates };
 }
 
 const meta = await (await fetch(BEACON_DELTAS)).json();
@@ -57,6 +59,7 @@ if (!res.ok) throw new Error('Download failed: HTTP ' + res.status);
 const buf = new Uint8Array(gunzipSync(Buffer.from(await res.arrayBuffer())));
 const raw = beaconToRaw(untar(buf));
 raw.src = 'snapshot';
+if (raw.creatures.length < 100) throw new Error('Only ' + raw.creatures.length + ' creatures found; refusing to overwrite data.js');
 if (raw.crates.length < 100) throw new Error('Only ' + raw.crates.length + ' containers found; refusing to overwrite data.js');
 const out = fileURLToPath(new URL('../data.js', import.meta.url));
 writeFileSync(out, 'window.ASA_DATA=' + JSON.stringify(raw) + ';\n');

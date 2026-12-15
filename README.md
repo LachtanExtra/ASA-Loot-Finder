@@ -47,5 +47,6 @@ const SERVER_QM = 1.5, SERVER_FQ = 3;
 
 ## Notes
 
+- Creature drops get their maps from Beacon's creature list, matched by name in `app.js`. If a new drop shows "Any map where it spawns" but belongs to specific maps, its label isn't a creature name: add it to `DROP_CREATURES`.
 - `tools/update-data.mjs` contains a copy of the Beacon conversion in `app.js`; change both together.
 - Opening `index.html` straight from disk works, but the app install button and offline mode only appear when it is served from a website.
