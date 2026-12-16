@@ -47,6 +47,7 @@ const SERVER_QM = 1.5, SERVER_FQ = 3;
 
 ## Notes
 
+- Beacon doesn't list Dragontopia's element vein rewards (the source of Alchemy gear) yet, so `withExtras` in `app.js` adds them from [Obelisk](https://obelisk-ark.com/en/loot/dragontopia/)'s read of the game files. Each one steps aside once Beacon has a crate with the same class.
 - Creature drops get their maps from Beacon's creature list, matched by name in `app.js`. If a new drop shows "Any map where it spawns" but belongs to specific maps, its label isn't a creature name: add it to `DROP_CREATURES`.
 - `tools/update-data.mjs` contains a copy of the Beacon conversion in `app.js`; change both together.
 - Opening `index.html` straight from disk works, but the app install button and offline mode only appear when it is served from a website.

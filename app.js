@@ -48,6 +48,7 @@ function describe(c) {
   if (t.has('artifact')) return { cat: 'Caves', where: 'Cave', text: 'Artifact container at the end of an artifact cave.' };
   if (t.has('boss')) return { cat: 'Bosses', where: /Titan/.test(L) ? 'Titan fight' : 'Boss arena', text: 'Reward for defeating ' + L.replace(/ (Easy|Medium|Hard)$/, '') + (diff ? ' on ' + diff.toLowerCase() + ' difficulty' : '') + '.' };
   if (t.has('orbital')) return { cat: 'Supply drops', where: 'Surface', text: 'Orbital supply drop: a called-in event crate you defend until it opens' + (diff ? ' (' + diff.toLowerCase() + ')' : '') + '.' };
+  if (/ElementVeinReward/.test(cls)) return { cat: 'Other', where: 'Element vein', text: 'Reward for defending an element vein on Dragontopia' + (diff ? ' (' + diff.toLowerCase() + ')' : '') + '.' };
   if (/^MissionType_/.test(cls)) return { cat: 'Missions', where: 'Mission', text: 'Reward for completing the "' + L.replace(/ (Easy|Medium|Hard)$/, '') + '" mission' + (diff ? ' on ' + diff.toLowerCase() : '') + '.' };
   if (/^StructureBP_Mission_Outpost/.test(cls)) return { cat: 'Missions', where: 'Outpost', text: 'Reward chest from a Lost Colony outpost activity' + (diff ? ' (' + diff.toLowerCase() + ')' : '') + '.' };
   if (/^StructureBP_Gen_Outpost/.test(cls)) return { cat: 'Missions', where: 'Pirate camp', text: 'Loot structure found at a pirate camp.' };
@@ -110,15 +111,40 @@ function creatureMaps(c, spawns) {
   return m || c.avail;
 }
 
+// ---------- loot Beacon doesn't list yet ----------
+// Dragontopia's element vein rewards, the only crates that give Alchemy gear. Rolls, weights and class names come from
+// Obelisk's read of the game files (obelisk-ark.com, 11 Dec 2026), written in Beacon's units: weights × 500, and quality
+// tiers matched against crates both sources list. Each crate is dropped here as soon as Beacon's data has its class.
+const ALCHEMY_WEAPONS = { ChainSaw: 'Chainsaw', WeapFlamethrower: 'Flamethrower', WeaponCompoundBow: 'Compound Bow', WeaponCrossbow: 'Crossbow', WeaponHarpoon: 'Harpoon Launcher', WeaponMachinedPistol: 'Fabricated Pistol', WeaponMachinedShotgun: 'Pump-Action Shotgun', WeaponMachinedSniper: 'Fabricated Sniper Rifle', WeaponMetalHatchet: 'Metal Hatchet', WeaponMetalPick: 'Metal Pick', WeaponOneShotRifle: 'Longneck Rifle', WeaponPike: 'Pike', WeaponRifle: 'Assault Rifle', WeaponSword: 'Sword' };
+const ALCHEMY_ARMOR = { MetalBoots: 'Flak Boots', MetalGloves: 'Flak Gauntlets', MetalHelmet: 'Flak Helmet', MetalPants: 'Flak Leggings', MetalShirt: 'Flak Chestpiece', RiotBoots: 'Riot Boots', RiotGloves: 'Riot Gauntlets', RiotHelmet: 'Riot Helmet', RiotPants: 'Riot Leggings', RiotShirt: 'Riot Chestpiece' };
+// difficulty, crate colour, fewest and most items, weapon tiers, armour tiers (TB indexes)
+const VEIN_REWARDS = [['Easy', 'Green', 1, 3, [1, 2], [1, 2]], ['Medium', 'Yellow', 3, 5, [3, 5], [3, 5]], ['Hard', 'Red', 4, 6, [3, 5], [5, 6]]];
+const DRAGONTOPIA = 1024;
+function withExtras(raw) {
+  const have = new Set(raw.crates.map(c => c[0])), missing = VEIN_REWARDS.filter(v => !have.has('SupplyCrate_ElementVeinReward_' + v[0] + '_C'));
+  if (!missing.length) return raw;
+  const items = raw.items.slice(), pool = raw.pool.slice(), crates = raw.crates.slice(), iidx = new Map(items.map((it, i) => [it[0], i]));
+  const addPool = (prefix, names) => pool.push(Object.entries(names).map(([k, label]) => {
+    const cls = prefix + k + '_Alchemy_C';
+    if (!iidx.has(cls)) { iidx.set(cls, items.length); items.push([cls, 'Alchemy ' + label, 0]); }
+    return [iidx.get(cls), 500];
+  })) - 1;
+  const weapons = addPool('PrimalItem_', ALCHEMY_WEAPONS), armor = addPool('PrimalItemArmor_', ALCHEMY_ARMOR);
+  for (const [diff, color, min, max, wt, at] of missing) crates.push(['SupplyCrate_ElementVeinReward_' + diff + '_C', 'Element Vein Reward ' + diff, DRAGONTOPIA, 1, 1, diff.toLowerCase(), color, 0, 1, 1, 0, [['Alchemy items', min, max, 500, 0, [[500, 1, 1, wt[0], wt[1], 0, 0, weapons], [350, 1, 1, at[0], at[1], 0, 0, armor]]]], 1]);
+  crates.sort((a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+  return { ...raw, items, pool, crates };
+}
+
 // ---------- model ----------
 let RAW = null, SNAP = null, OV = null, DB = null;
 function build() {
-  const items = RAW.items.map(i => ({ cls: i[0], label: i[1] || pretty(i[0]), bp: !!i[2] }));
+  const raw = withExtras(RAW);
+  const items = raw.items.map(i => ({ cls: i[0], label: i[1] || pretty(i[0]), bp: !!i[2] }));
   const iidx = new Map(items.map((it, i) => [it.cls, i]));
-  const pool = RAW.pool.slice();
+  const pool = raw.pool.slice();
   const poolKey = new Map();
   const addPool = opts => { const k = JSON.stringify(opts); if (!poolKey.has(k)) { poolKey.set(k, pool.length); pool.push(opts); } return poolKey.get(k); };
-  const crates = RAW.crates.map(c => ({ cls: c[0], label: c[1], avail: c[2], mmin: c[3], mmax: c[4], tags: new Set(String(c[5]).split(' ').filter(Boolean)), color: c[6], exp: !!c[7], minS: c[8], maxS: c[9], u: !!c[10], sets: c[11].map(s => ({ label: s[0], min: s[1], max: s[2], w: s[3], u: !!s[4], entries: s[5].map(e => ({ w: e[0], qmin: e[1], qmax: e[2], t0: e[3], t1: e[4], bp: e[5], single: !!e[6], o: e[7] })) })) }));
+  const crates = raw.crates.map(c => ({ extra: !!c[12], cls: c[0], label: c[1], avail: c[2], mmin: c[3], mmax: c[4], tags: new Set(String(c[5]).split(' ').filter(Boolean)), color: c[6], exp: !!c[7], minS: c[8], maxS: c[9], u: !!c[10], sets: c[11].map(s => ({ label: s[0], min: s[1], max: s[2], w: s[3], u: !!s[4], entries: s[5].map(e => ({ w: e[0], qmin: e[1], qmax: e[2], t0: e[3], t1: e[4], bp: e[5], single: !!e[6], o: e[7] })) })) }));
   // data cached by an older version of this page has no creature list, so use the snapshot's
   const spawns = new Map((RAW.creatures || (SNAP && SNAP.creatures) || []).map(([n, m]) => [n.toLowerCase(), m]));
   for (const c of crates) if (c.tags.has('dino')) c.avail = creatureMaps(c, spawns);
@@ -238,7 +264,7 @@ async function parseIni(text, onProgress) {
 }
 
 // ---------- state ----------
-const S = { qm: store.get('qm2', SERVER_QM), fq: store.get('fq2', SERVER_FQ), item: -1, maps: new Set(store.get('maps', [])), cats: new Set(store.get('cats', [])), anymap: store.get('anymap', true), sort: store.get('sort', 'chance'), minQ: store.get('minq', 0), page: 0, psize: store.get('psize', 20), sig: '', cursed: store.get('cursed', false), tab: 'item', open: new Set() };
+const S = { qm: store.get('qm2', SERVER_QM), fq: store.get('fq2', SERVER_FQ), item: -1, maps: new Set(store.get('maps', [])), cats: new Set(store.get('cats', [])), anymap: store.get('anymap', true), sort: store.get('sort', 'chance'), minQ: store.get('minq', 0), page: 0, psize: store.get('psize', 20), sig: '', cursed: store.get('cursed', false), alchemy: store.get('alchemy', false), tab: 'item', open: new Set() };
 const mapMask = () => { let m = 0; for (const x of S.maps) m |= x; return m; };
 function mapsText(c) {
   if (c.avail === ALL) return c.d.cat === 'Creatures' ? 'Any map where it spawns' : 'All maps';
@@ -280,6 +306,7 @@ function ladder(t0, t1) {
 }
 const qtext = (t0, t1) => { if (t1 <= 0) return 'No quality roll'; const lo = TN[Math.max(t0, 1)]; return lo === TN[t1] ? lo : lo + ' → ' + TN[t1]; };
 const isCursed = it => /_Cursed/i.test(it.cls) || /^Cursed /i.test(it.label);
+const isAlchemy = it => /_Alchemy_C$/i.test(it.cls);
 // Quality filter: minimum best-case tier a source must be able to give (TB index). 0 = any.
 const QFILTERS = [[0, 'Any'], [2, 'Ramshackle'], [3, 'Apprentice'], [4, 'Journeyman'], [5, 'Mastercraft & Ascendant']];
 const crateCol = c => CRATE_COL[c.color] || '#888';
@@ -301,6 +328,7 @@ function detHTML(a, X) {
   const c = a.c;
   let s = '<p>' + esc(c.d.text) + '</p><p class="mapsline"><b>Maps:</b> ' + esc(mapsText(c)) + '</p>';
   if (c.exp) s += '<p class="warnline">Beacon marks this container\'s data as not yet verified.</p>';
+  if (c.extra && !c.ov) s += '<p class="warnline">Beacon doesn\'t list this crate yet. Its loot table comes from <a href="https://obelisk-ark.com/en/loot/dragontopia/">Obelisk</a>\'s read of the game files (11 Dec 2026).</p>';
   if (c.ov === 'append') s += '<p class="warnline">Server config appends sets to the default table; how ARK adjusts the set count when appending is not modelled.</p>';
   if (c.unknown) s += '<p class="warnline">Not in Beacon\'s official list, so name, maps and quality multiplier are unknown (multiplier ×1 assumed).</p>';
   const setsTxt = qRange(Math.min(c.minS, c.maxS), Math.max(c.minS, c.maxS));
@@ -401,7 +429,7 @@ function searchItems(q) {
   const res = [];
   DB.items.forEach((it, i) => {
     if (!DB.sources[i].length) return;
-    if (S.cursed && !isCursed(it)) return;
+    if ((S.cursed || S.alchemy) && !(S.cursed && isCursed(it)) && !(S.alchemy && isAlchemy(it))) return;
     const L = it.label.toLowerCase(), C = it.cls.toLowerCase();
     if (!terms.every(t => L.includes(t) || C.includes(t))) return;
     const score = (L === q ? 0 : L.startsWith(q) ? 1 : L.includes(q) ? 2 : 3);
@@ -434,7 +462,7 @@ function renderChips() {
   mc.innerHTML = '<button class="chip" type="button" data-map="0" aria-pressed="' + (S.maps.size === 0) + '">All</button>' + DB.maps.map(m => '<button class="chip" type="button" data-map="' + m[1] + '" aria-pressed="' + S.maps.has(m[1]) + '">' + esc(m[0]) + '</button>').join('');
   $('catchips').innerHTML = '<button class="chip" type="button" data-cat="" aria-pressed="' + (S.cats.size === 0) + '">All</button>' + CATS.map(c => '<button class="chip" type="button" data-cat="' + esc(c) + '" aria-pressed="' + S.cats.has(c) + '">' + esc(c) + '</button>').join('');
   $('qchips').innerHTML = QFILTERS.map(f => '<button class="chip" type="button" data-tier="' + f[0] + '" aria-pressed="' + (S.minQ === f[0]) + '">' + esc(f[1]) + '</button>').join('');
-  $('cursed').checked = S.cursed;
+  $('cursed').checked = S.cursed; $('alchemy').checked = S.alchemy;
   $('anymap').checked = S.anymap; $('sort').value = S.sort; $('qm').value = S.qm; $('fq').value = S.fq;
 }
 
@@ -508,7 +536,7 @@ $('out').addEventListener('toggle', e => {
   const ci = +d.dataset.ci;
   if (d.open) { S.open.add(ci); const det = d.querySelector('.det'); if (!det.innerHTML) det.innerHTML = detHTML(analyse(DB.crates[ci], S.item), S.item); } else S.open.delete(ci);
 }, true);
-$('cursed').addEventListener('change', () => { S.cursed = $('cursed').checked; store.set('cursed', S.cursed); if (!$('sugg').hidden) showSugg(); });
+for (const k of ['cursed', 'alchemy']) $(k).addEventListener('change', () => { S[k] = $(k).checked; store.set(k, S[k]); if (!$('sugg').hidden) showSugg(); });
 $('pager').addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (!b || b.disabled) return; S.page = +b.dataset.page; render(); $('out').scrollIntoView({ block: 'start' }); });
 $('pager').addEventListener('change', e => { if (e.target.id !== 'psize') return; S.psize = +e.target.value; store.set('psize', S.psize); S.page = 0; render(); $('psize').focus(); });
 $('anymap').addEventListener('change', () => { S.anymap = $('anymap').checked; store.set('anymap', S.anymap); render(); });
