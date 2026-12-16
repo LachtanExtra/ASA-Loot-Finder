@@ -1,7 +1,7 @@
 {
   "name": "ASA Loot Lookup",
   "short_name": "ASA Loot",
-  "description": "Find which ARK: Survival Ascended crates, bosses and creatures drop an item, with chances, quality and blueprint odds.",
+  "description": "Find where any ARK: Survival Ascended item drops, with drop chances, quality and blueprint odds for every crate, boss, creature and mission.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

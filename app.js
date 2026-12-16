@@ -4,8 +4,10 @@ const TN = ['No quality', 'Primitive', 'Ramshackle', 'Apprentice', 'Journeyman',
 const TC = ['#7d8786', '#a3abab', '#47b350', '#3b82f6', '#a259e6', '#f2c94c', '#2dd4e0', '#ff8a3d', '#ff5a5f', '#e879f9', '#f5f5f5'];
 const CRATE_COL = { White: '#d8dedc', Green: '#3fae4a', Blue: '#3b82f6', Purple: '#a259e6', Yellow: '#f2c94c', Red: '#e5484d' };
 const ALL = 2147483647;
-// Server defaults shown to players: SupplyCrateLootQualityMultiplier and FishingLootQualityMultiplier
-const SERVER_QM = 1.5, SERVER_FQ = 3;
+// Starting values for new visitors (1 = the game's default): SupplyCrateLootQualityMultiplier and FishingLootQualityMultiplier
+const SERVER_QM = 1, SERVER_FQ = 1;
+// Difficulty value (highest wild creature level / 30); official servers use 5
+const SERVER_DIFF = 5;
 const BEACON_DELTAS = 'https://api.usebeacon.app/v4/deltas?version=7';
 const OFFICIAL_PACK = 'b32a3d73-9406-56f2-bd8f-936ee0275249';
 const CATS = ['Supply drops', 'Caves', 'Bosses', 'Creatures', 'Missions', 'Treasure', 'Other'];
@@ -13,7 +15,9 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const caq = m => m + (m - 1) * 0.2;
 const snap = b => { let t = 0; for (let i = 0; i < TB.length; i++) if (b >= TB[i] - 1e-9) t = i; return t; };
-const cfgTier = (cfg, m) => snap(Math.round(cfg * 2.5 * caq(m) * 1e4) / 1e4);
+// Beacon's BaseArbitraryQuality: how much difficulty scales loot quality (2.5 at difficulty 5)
+const diffFactor = d => 0.75 + 1.75 * (d - 0.5) / 4.5;
+const OFFICIAL_FACTOR = diffFactor(5); // Beacon's tiers are worked out at difficulty 5
 const pretty = c => c.replace(/_C$/, '').replace(/^PrimalItem(Armor|Consumable|Resource|Structure|Ammo|Skin|Costume|Trophy)?_?/, '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim() || c;
 const store = { get(k, d) { try { const v = localStorage.getItem('asaloot:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('asaloot:' + k, JSON.stringify(v)); } catch (e) {} } };
 
@@ -28,6 +32,7 @@ function fmtPct(p) {
 }
 const fmtRange = (lo, hi) => (Math.abs(hi - lo) < 5e-5 || fmtPct(lo) === fmtPct(hi)) ? fmtPct(hi) : fmtPct(lo) + '–' + fmtPct(hi);
 const fmtNum = x => (Math.round(x * 100) / 100).toString();
+const mulRange = (a, b) => a === b ? '×' + fmtNum(a) : '×' + fmtNum(a) + '–×' + fmtNum(b);
 const qRange = (a, b) => a === b ? (Number.isInteger(a) ? String(a) : fmtNum(a)) : fmtNum(a) + '–' + fmtNum(b);
 
 // ---------- IndexedDB cache (one viewer's browser only) ----------
@@ -43,11 +48,11 @@ function describe(c) {
   const t = c.tags, L = c.label, cls = c.cls;
   const diff = t.has('easy') ? 'Easy' : t.has('medium') ? 'Medium' : t.has('hard') ? 'Hard' : '';
   if (/^TOF_ShipLoot/.test(cls) && !/Outpost/.test(cls)) return { cat: 'Creatures', where: 'Ship cargo', text: 'Cargo hold loot from ships of this type.' };
-  if (t.has('dino')) return { cat: 'Creatures', where: 'Creature kill', text: 'Death inventory: what you can loot from the body after killing a ' + L + (t.has('alpha') ? ' (alpha variant)' : '') + '. Found wherever that creature spawns.' };
+  if (t.has('dino')) return { cat: 'Creatures', where: 'Creature kill', text: 'Looted from the body after a kill' + (t.has('alpha') ? ' (alpha variant)' : '') + '. Found wherever this creature spawns.' };
   if (t.has('artifact') && /Kaiju_EX/.test(cls)) return { cat: 'Bosses', where: 'Titan kill', text: 'Holds the artifact dropped when the matching Titan is defeated.' };
   if (t.has('artifact')) return { cat: 'Caves', where: 'Cave', text: 'Artifact container at the end of an artifact cave.' };
   if (t.has('boss')) return { cat: 'Bosses', where: /Titan/.test(L) ? 'Titan fight' : 'Boss arena', text: 'Reward for defeating ' + L.replace(/ (Easy|Medium|Hard)$/, '') + (diff ? ' on ' + diff.toLowerCase() + ' difficulty' : '') + '.' };
-  if (t.has('orbital')) return { cat: 'Supply drops', where: 'Surface', text: 'Orbital supply drop: a called-in event crate you defend until it opens' + (diff ? ' (' + diff.toLowerCase() + ')' : '') + '.' };
+  if (t.has('orbital')) return { cat: 'Supply drops', where: 'Surface', text: 'Orbital supply drop that you defend until it opens' + (diff ? ' (' + diff.toLowerCase() + ')' : '') + '.' };
   if (/ElementVeinReward/.test(cls)) return { cat: 'Other', where: 'Element vein', text: 'Reward for defending an element vein on Dragontopia' + (diff ? ' (' + diff.toLowerCase() + ')' : '') + '.' };
   if (/^MissionType_/.test(cls)) return { cat: 'Missions', where: 'Mission', text: 'Reward for completing the "' + L.replace(/ (Easy|Medium|Hard)$/, '') + '" mission' + (diff ? ' on ' + diff.toLowerCase() : '') + '.' };
   if (/^StructureBP_Mission_Outpost/.test(cls)) return { cat: 'Missions', where: 'Outpost', text: 'Reward chest from a Lost Colony outpost activity' + (diff ? ' (' + diff.toLowerCase() + ')' : '') + '.' };
@@ -56,22 +61,22 @@ function describe(c) {
   if (t.has('treasure')) return { cat: 'Treasure', where: 'Buried', text: /Dragon Hoard|Armadoggo/.test(L) ? L + ': a treasure cache.' : 'Buried treasure, dug up at a treasure map location.' };
   if (t.has('cave')) {
     const w = /Underwater/.test(L) ? 'Underwater cave' : /Ice Cave/.test(L) ? 'Ice cave' : /Swamp Cave/.test(L) ? 'Swamp cave' : /Dungeon/.test(L) ? 'Underground' : 'Cave';
-    return { cat: 'Caves', where: w, text: 'Loot crate placed inside caves; its colour shows its tier.' };
+    return { cat: 'Caves', where: w, text: 'Loot crate found inside caves. Its colour shows its tier.' };
   }
   if (/Deep Sea/.test(L)) return { cat: 'Caves', where: 'Ocean floor', text: 'Deep-sea loot crate on the sea floor.' };
   if (/Desert Crate/.test(L)) return { cat: 'Caves', where: 'Desert', text: 'Rare desert loot crate.' };
   if (/LostLootChest_T/.test(cls)) return { cat: 'Supply drops', where: 'City', text: 'Loot crate in Lost Colony city areas.' };
   if (t.has('drop') || /SupplyCrate_Level|Val_SupplyCrate/.test(cls)) {
-    if (/Cave_Aberration/.test(cls)) return { cat: 'Supply drops', where: 'Underground', text: 'Aberration supply crate that spawns on the ground underground' + (t.has('bonus') ? ' (bonus variant)' : '') + '.' };
+    if (/Cave_Aberration/.test(cls)) return { cat: 'Supply drops', where: 'Underground', text: 'Supply crate that appears underground on Aberration' + (t.has('bonus') ? ' (bonus variant)' : '') + '.' };
     if (t.has('surface')) return { cat: 'Supply drops', where: 'Surface', text: 'Supply drop on Aberration\'s surface' + (t.has('bonus') ? ' (bonus variant)' : '') + '.' };
-    return { cat: 'Supply drops', where: 'Surface', text: 'Supply drop (beacon) that falls from the sky' + (t.has('bonus') ? '; bonus variant' : '') + '.' };
+    return { cat: 'Supply drops', where: 'Surface', text: 'Supply drop (beacon) that falls from the sky' + (t.has('bonus') ? ' (bonus variant)' : '') + '.' };
   }
   if (t.has('quake')) return { cat: 'Other', where: 'Underground', text: 'Loot that drops during an Aberration earthquake.' };
   if (t.has('fishing')) return { cat: 'Other', where: 'Water', text: 'Reward from fishing (' + L + ').' };
   if (t.has('beaver')) return { cat: 'Other', where: 'Rivers', text: 'Loot inside a beaver dam or den.' };
   if (t.has('volcano')) return { cat: 'Other', where: 'Volcano', text: 'Loot from volcanic rocks.' };
   if (t.has('event')) return { cat: 'Other', where: 'Event', text: 'Only appears during an event.' };
-  return { cat: 'Other', where: 'Varies', text: L + '.' };
+  return { cat: 'Other', where: 'Location varies', text: 'No location details are available for this source.' };
 }
 
 // ---------- creature maps ----------
@@ -153,7 +158,7 @@ function build() {
   if (OV) for (const o of OV.crates) {
     let c = byCls.has(o.cls) ? crates[byCls.get(o.cls)] : null;
     if (!c) { c = { cls: o.cls, label: pretty(o.cls.replace(/^SupplyCrate_|^DinoDropInventoryComponent_/, '')), avail: 0, mmin: 1, mmax: 1, tags: new Set(), color: 'White', exp: false, sets: [] }; byCls.set(o.cls, crates.length); crates.push(c); c.unknown = true; }
-    const sets = o.sets.map(s => ({ label: s.label, min: s.min, max: s.max, w: s.w, u: s.u, entries: s.entries.map(e => ({ w: e.w, qmin: e.qmin, qmax: e.qmax, c0: e.c0, c1: e.c1, t0: cfgTier(e.c0, c.mmin), t1: Math.max(cfgTier(e.c0, c.mmin), cfgTier(e.c1, c.mmax)), bp: e.bp, single: e.single, o: addPool(e.opts.map(([cls, w]) => { if (!iidx.has(cls)) { iidx.set(cls, items.length); items.push({ cls, label: pretty(cls), bp: true, unknown: true }); } return [iidx.get(cls), w]; })) })) }));
+    const sets = o.sets.map(s => ({ label: s.label, min: s.min, max: s.max, w: s.w, u: s.u, entries: s.entries.map(e => ({ w: e.w, qmin: e.qmin, qmax: e.qmax, c0: e.c0, c1: e.c1, bp: e.bp, single: e.single, o: addPool(e.opts.map(([cls, w]) => { if (!iidx.has(cls)) { iidx.set(cls, items.length); items.push({ cls, label: pretty(cls), bp: true, unknown: true }); } return [iidx.get(cls), w]; })) })) }));
     c.sets = o.append ? c.sets.concat(sets) : sets;
     c.minS = o.minS; c.maxS = o.maxS; c.u = o.u; c.ov = o.append ? 'append' : 'replace'; ovCount++;
   }
@@ -225,14 +230,14 @@ function parseVal(t, p) {
     if (t[p] === ')') return [[], p + 1];
     if (k !== undefined && t[p] && t[p].w !== undefined && t[p + 1] === '=') {
       const d = {};
-      for (;;) { const key = t[p].w; const [v, q] = parseVal(t, p + 2); d[key] = v; p = q; if (t[p] === ',') { p++; continue; } if (t[p] === ')') return [d, p + 1]; throw new Error('bad struct'); }
+      for (;;) { const key = t[p].w; const [v, q] = parseVal(t, p + 2); d[key] = v; p = q; if (t[p] === ',') { p++; continue; } if (t[p] === ')') return [d, p + 1]; throw new Error('missing comma or bracket'); }
     }
     const L = [];
-    for (;;) { const [v, q] = parseVal(t, p); L.push(v); p = q; if (t[p] === ',') { p++; continue; } if (t[p] === ')') return [L, p + 1]; throw new Error('bad list'); }
+    for (;;) { const [v, q] = parseVal(t, p); L.push(v); p = q; if (t[p] === ',') { p++; continue; } if (t[p] === ')') return [L, p + 1]; throw new Error('missing comma or bracket'); }
   }
   if (k && k.s !== undefined) return [k.s, p + 1];
   if (k && k.w !== undefined) { const w = k.w; if (/^(true|false)$/i.test(w)) return [/^true$/i.test(w), p + 1]; const f = Number(w); return [isNaN(f) ? w : f, p + 1]; }
-  throw new Error('unexpected token');
+  throw new Error('incomplete or misplaced text');
 }
 const arr = v => Array.isArray(v) ? v : v == null ? [] : [v];
 const num = (v, d) => typeof v === 'number' ? v : d;
@@ -249,7 +254,7 @@ async function parseIni(text, onProgress) {
     try {
       const body = line.slice(line.indexOf('=') + 1);
       const [d] = parseVal(tokenize(body), 0);
-      const cls = d.SupplyCrateClassString; if (!cls) throw new Error('no SupplyCrateClassString');
+      const cls = d.SupplyCrateClassString; if (!cls) throw new Error('SupplyCrateClassString is missing');
       const sets = arr(d.ItemSets).map(s => ({ label: s.SetName || 'Item set', min: num(s.MinNumItems, 1), max: num(s.MaxNumItems, 1), w: num(s.SetWeight, 1), u: bool(s.bItemsRandomWithoutReplacement, true), entries: arr(s.ItemEntries).map(e => {
         const classes = arr(e.ItemClassStrings).length ? arr(e.ItemClassStrings).map(String) : arr(e.Items).map(classFromPath);
         const ws = arr(e.ItemsWeights);
@@ -264,7 +269,7 @@ async function parseIni(text, onProgress) {
 }
 
 // ---------- state ----------
-const S = { qm: store.get('qm2', SERVER_QM), fq: store.get('fq2', SERVER_FQ), item: -1, maps: new Set(store.get('maps', [])), cats: new Set(store.get('cats', [])), anymap: store.get('anymap', true), sort: store.get('sort', 'chance'), minQ: store.get('minq', 0), page: 0, psize: store.get('psize', 20), sig: '', cursed: store.get('cursed', false), alchemy: store.get('alchemy', false), tab: 'item', open: new Set() };
+const S = { qm: store.get('qm2', SERVER_QM), fq: store.get('fq2', SERVER_FQ), df: store.get('df2', SERVER_DIFF), item: -1, maps: new Set(store.get('maps', [])), cats: new Set(store.get('cats', [])), anymap: store.get('anymap', true), sort: store.get('sort', 'chance'), minQ: store.get('minq', 0), page: 0, psize: store.get('psize', 20), sig: '', cursed: store.get('cursed', false), alchemy: store.get('alchemy', false), tab: 'item', open: new Set() };
 const mapMask = () => { let m = 0; for (const x of S.maps) m |= x; return m; };
 function mapsText(c) {
   if (c.avail === ALL) return c.d.cat === 'Creatures' ? 'Any map where it spawns' : 'All maps';
@@ -284,7 +289,16 @@ function passes(c) {
 
 // server SupplyCrateLootQualityMultiplier scales the final quality value
 const qmFor = c => c.tags.has('fishing') ? S.fq : S.qm;
-const adjT = (t, c) => { const m = qmFor(c); return (m === 1 || t <= 0) ? t : snap(TB[t] * m); };
+const round4 = x => Math.round(x * 1e4) / 1e4;
+// Worst and best tier (TB indexes) an entry can roll with the visitor's server settings. Overrides have exact quality
+// values (c0, c1). Beacon's tables only have the tier reached at difficulty 5, so those are scaled from the tier's start.
+function tiers(e, c) {
+  const k = diffFactor(S.df) * qmFor(c);
+  if (e.c0 !== undefined) { const lo = snap(round4(e.c0 * k * caq(c.mmin))); return [lo, Math.max(lo, snap(round4(e.c1 * k * caq(c.mmax))))]; }
+  const adj = t => t <= 0 ? t : Math.max(1, snap(round4(TB[t] * k / OFFICIAL_FACTOR)));
+  const a = adj(e.t0), b = adj(e.t1);
+  return [Math.min(a, b), Math.max(a, b)];
+}
 // ---------- analysis ----------
 function analyse(c, X) {
   const pool = DB.pool, bpOK = DB.items[X].bp;
@@ -295,7 +309,7 @@ function analyse(c, X) {
   const canBP = bpOK && hits.some(h => h.e.bp > 0);
   const blo = canBP ? Engine.crateChance(pool, c, X, true, true, false) : 0, bhi = canBP ? Engine.crateChance(pool, c, X, true, true, true) : 0;
   let t0 = 99, t1 = -1, q0 = Infinity, q1 = 0, b0 = 1, b1 = 0;
-  for (const h of hits) { t0 = Math.min(t0, adjT(h.e.t0, c), adjT(h.e.t1, c)); t1 = Math.max(t1, adjT(h.e.t1, c), adjT(h.e.t0, c)); q0 = Math.min(q0, h.e.qmin, h.e.qmax); q1 = Math.max(q1, h.e.qmin, h.e.qmax); b0 = Math.min(b0, h.e.bp); b1 = Math.max(b1, h.e.bp); }
+  for (const h of hits) { const [lo, hi] = tiers(h.e, c); t0 = Math.min(t0, lo); t1 = Math.max(t1, hi); q0 = Math.min(q0, h.e.qmin, h.e.qmax); q1 = Math.max(q1, h.e.qmin, h.e.qmax); b0 = Math.min(b0, h.e.bp); b1 = Math.max(b1, h.e.bp); }
   return { c, hits, perRoll, lo, hi, blo, bhi, canBP, bpOK, t0, t1, q0, q1, b0, b1 };
 }
 
@@ -305,20 +319,22 @@ function ladder(t0, t1) {
   let h = ''; for (let i = 1; i <= 7; i++) h += cell(i); return '<div class="ladder" aria-hidden="true">' + h + '</div>';
 }
 const qtext = (t0, t1) => { if (t1 <= 0) return 'No quality roll'; const lo = TN[Math.max(t0, 1)]; return lo === TN[t1] ? lo : lo + ' → ' + TN[t1]; };
+// Shown wherever a result reaches the page's own tier above Ascendant.
+const highNote = t1 => t1 >= 7 ? '<p class="where">"Ascendant (high)" isn\'t a game tier. It marks Ascendant rolls that may be overcapped, where a stat goes too high and wraps around to a low value.</p>' : '';
 const isCursed = it => /_Cursed/i.test(it.cls) || /^Cursed /i.test(it.label);
 const isAlchemy = it => /_Alchemy_C$/i.test(it.cls);
 // Quality filter: minimum best-case tier a source must be able to give (TB index). 0 = any.
-const QFILTERS = [[0, 'Any'], [2, 'Ramshackle'], [3, 'Apprentice'], [4, 'Journeyman'], [5, 'Mastercraft & Ascendant']];
+const QFILTERS = [[0, 'Any'], [2, 'Ramshackle'], [3, 'Apprentice'], [4, 'Journeyman'], [5, 'Mastercraft']];
 const crateCol = c => CRATE_COL[c.color] || '#888';
 
 function rowHTML(a, X) {
   const c = a.c, ci = DB.crates.indexOf(c), key = ci;
   const zero = a.hi <= 0;
   const chance = zero ? 'Can\'t drop' : fmtRange(a.lo, a.hi);
-  const bpTxt = !a.bpOK ? 'Not a blueprint item' : !a.canBP ? 'Item only' : (a.b0 === a.b1 ? fmtPct(a.b1) : fmtPct(a.b0) + '–' + fmtPct(a.b1));
+  const bpTxt = !a.bpOK ? 'No blueprint' : !a.canBP ? 'Item only' : (a.b0 === a.b1 ? fmtPct(a.b1) : fmtPct(a.b0) + '–' + fmtPct(a.b1));
   let s = '<details class="row" style="--crate:' + crateCol(c) + '" data-ci="' + ci + '"' + (S.open.has(key) ? ' open' : '') + '><summary>';
   s += '<div><div class="cname">' + esc(c.label) + (c.ov ? ' <span class="badge ov">override' + (c.ov === 'append' ? ' (append)' : '') + '</span>' : '') + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></div>';
-  s += '<div><span class="lbl">Chance per crate</span><span class="pct">' + chance + '</span><div class="track"><i style="width:' + (a.hi * 100).toFixed(2) + '%;background:var(--bar);opacity:.45"></i><i style="width:' + (a.lo * 100).toFixed(2) + '%;background:var(--bar)"></i></div></div>';
+  s += '<div><span class="lbl">Drop chance</span><span class="pct">' + chance + '</span><div class="track"><i style="width:' + (a.hi * 100).toFixed(2) + '%;background:var(--bar);opacity:.45"></i><i style="width:' + (a.lo * 100).toFixed(2) + '%;background:var(--bar)"></i></div></div>';
   s += '<div><span class="lbl">Quality</span><div class="qtxt">' + esc(qtext(a.t0, a.t1)) + '</div>' + (a.t1 > 0 ? ladder(a.t0, a.t1) : '') + '</div>';
   s += '<div><span class="lbl">Blueprint</span><span class="bpv">' + esc(bpTxt) + '</span></div>';
   s += '</summary><div class="det">' + (S.open.has(key) ? detHTML(a, X) : '') + '</div></details>';
@@ -327,47 +343,55 @@ function rowHTML(a, X) {
 function detHTML(a, X) {
   const c = a.c;
   let s = '<p>' + esc(c.d.text) + '</p><p class="mapsline"><b>Maps:</b> ' + esc(mapsText(c)) + '</p>';
-  if (c.exp) s += '<p class="warnline">Beacon marks this container\'s data as not yet verified.</p>';
-  if (c.extra && !c.ov) s += '<p class="warnline">Beacon doesn\'t list this crate yet. Its loot table comes from <a href="https://obelisk-ark.com/en/loot/dragontopia/">Obelisk</a>\'s read of the game files (11 Dec 2026).</p>';
-  if (c.ov === 'append') s += '<p class="warnline">Server config appends sets to the default table; how ARK adjusts the set count when appending is not modelled.</p>';
-  if (c.unknown) s += '<p class="warnline">Not in Beacon\'s official list, so name, maps and quality multiplier are unknown (multiplier ×1 assumed).</p>';
+  if (c.exp) s += '<p class="warnline">Beacon hasn\'t verified this source\'s data yet.</p>';
+  if (c.extra && !c.ov) s += '<p class="warnline">Beacon doesn\'t list this reward yet, so its loot table comes from <a href="https://obelisk-ark.com/en/loot/dragontopia/">Obelisk</a> (11 Dec 2026).</p>';
+  if (c.ov === 'append') s += '<p class="warnline">This override adds item sets to the official loot. The number of sets rolled in game may differ.</p>';
+  if (c.unknown) s += '<p class="warnline">Beacon doesn\'t list this source, so its name, maps and quality multiplier are unknown (×1 is assumed).</p>';
   const setsTxt = qRange(Math.min(c.minS, c.maxS), Math.max(c.minS, c.maxS));
   s += '<div class="kv">';
-  s += '<div><b>' + (a.hi > 0 ? fmtRange(a.lo, a.hi) : '0%') + '</b><span>chance per crate</span></div>';
-  s += '<div><b>' + fmtPct(a.perRoll) + '</b><span>per entry roll</span></div>';
-  if (a.canBP) s += '<div><b>' + fmtRange(a.blo, a.bhi) + '</b><span>chance of the blueprint per crate</span></div>';
-  s += '<div><b>×' + fmtNum(c.mmin) + ' – ×' + fmtNum(c.mmax) + '</b><span>crate quality multiplier' + (qmFor(c) !== 1 ? ', plus server ×' + fmtNum(qmFor(c)) : '') + '</span></div>';
-  s += '<div><b>' + setsTxt + '</b><span>item sets rolled ' + (c.u ? '(no repeats)' : '(repeats allowed)') + '</span></div>';
+  s += '<div><b>' + (a.hi > 0 ? fmtRange(a.lo, a.hi) : '0%') + '</b><span>drop chance</span></div>';
+  s += '<div><b>' + fmtPct(a.perRoll) + '</b><span>chance per roll</span></div>';
+  if (a.canBP) s += '<div><b>' + fmtRange(a.blo, a.bhi) + '</b><span>chance to get the blueprint</span></div>';
+  s += '<div><b>' + mulRange(c.mmin, c.mmax) + '</b><span>quality multiplier' + (qmFor(c) !== 1 ? ', then server ×' + fmtNum(qmFor(c)) : '') + (S.df !== 5 ? ', at difficulty ' + fmtNum(S.df) : '') + '</span></div>';
+  s += '<div><b>' + setsTxt + '</b><span>item sets ' + (c.u ? '(no repeats)' : '(repeats allowed)') + '</span></div>';
   s += '<div><b>' + qRange(a.q0, a.q1) + '</b><span>quantity per roll</span></div>';
   s += '</div>';
-  s += '<div class="scroll"><table><thead><tr><th>Item set</th><th class="n">Set</th><th class="n">Entry</th><th class="n">Item</th><th class="n">Qty</th><th>Item pool → final quality</th><th class="n">BP</th></tr></thead><tbody>';
+  s += '<div class="scroll"><table><thead><tr><th>Item set</th><th class="n">Set</th><th class="n">Entry</th><th class="n">Item</th><th class="n">Qty</th><th>Entry → final quality</th><th class="n">Blueprint</th></tr></thead><tbody>';
   for (const h of a.hits) {
     const e = h.e;
-    const p0 = e.c0 !== undefined ? e.c0 : TB[e.t0] / (2.5 * caq(c.mmin)), p1 = e.c1 !== undefined ? e.c1 : TB[e.t1] / (2.5 * caq(c.mmax));
+    const p0 = e.c0 !== undefined ? e.c0 : TB[e.t0] / (OFFICIAL_FACTOR * caq(c.mmin)), p1 = e.c1 !== undefined ? e.c1 : TB[e.t1] / (OFFICIAL_FACTOR * caq(c.mmax));
     const approx = e.c0 === undefined ? '≈' : '';
-    const pool = e.t1 > 0 ? approx + fmtNum(p0) + '–' + fmtNum(p1) + ' → ' + qtext(adjT(e.t0, c), adjT(e.t1, c)) : 'No quality';
+    const [q0, q1] = tiers(e, c);
+    const pool = q1 > 0 ? approx + fmtNum(p0) + '–' + fmtNum(p1) + ' → ' + qtext(q0, q1).replace(' → ', ' to ') : 'No quality';
     const nSets = qRange(Math.min(h.s.min, h.s.max), Math.max(h.s.min, h.s.max));
     s += '<tr><td>' + esc(h.s.label) + '<br><span class="where">' + nSets + ' pick' + (Math.max(h.s.min, h.s.max) === 1 ? '' : 's') + (h.s.u ? ', no repeats' : '') + '</span></td><td class="n">' + fmtPct(h.ss) + '</td><td class="n">' + (h.es > 0 ? fmtPct(h.es) : '0%') + '</td><td class="n">' + fmtPct(h.os) + '</td><td class="n">' + qRange(Math.min(e.qmin, e.qmax), Math.max(e.qmin, e.qmax)) + (e.single ? '' : (DB.pool[e.o].length > 1 && Math.max(e.qmin, e.qmax) > 1 ? '*' : '')) + '</td><td>' + esc(pool) + '</td><td class="n">' + (a.bpOK ? fmtPct(e.bp) : '–') + '</td></tr>';
   }
   s += '</tbody></table></div>';
-  if (a.hits.some(h => !h.e.single && DB.pool[h.e.o].length > 1 && Math.max(h.e.qmin, h.e.qmax) > 1)) s += '<p class="where">* each unit is a separate pick from the entry\'s item list.</p>';
-  s += '<p><button class="btn" type="button" data-crate="' + DB.crates.indexOf(c) + '">Everything in this crate</button></p>';
+  if (a.hits.some(h => !h.e.single && DB.pool[h.e.o].length > 1 && Math.max(h.e.qmin, h.e.qmax) > 1)) s += '<p class="where">* Each one is a separate pick from the entry\'s item list.</p>';
+  s += highNote(a.t1);
+  s += '<p><button class="btn" type="button" data-crate="' + DB.crates.indexOf(c) + '">Full loot table</button></p>';
   return s;
 }
 
+// Starting points for the empty page; any that the current data doesn't have are left out.
+const EXAMPLES = ['PrimalItemArmor_RiotHelmet_C', 'PrimalItem_WeaponMachinedSniper_C', 'PrimalItemArmor_RexSaddle_Tek_C'];
+function examplesHTML() {
+  const ix = EXAMPLES.map(cls => DB.items.findIndex(it => it.cls === cls)).filter(i => i >= 0 && DB.sources[i].length);
+  return ix.length ? '<div class="chips">' + ix.map(i => '<button class="chip" type="button" data-item="' + i + '">' + esc(DB.items[i].label) + '</button>').join('') + '</div>' : '';
+}
 function renderItem() {
   const out = $('out');
   const X = S.item;
-  if (X < 0) { out.innerHTML = '<div class="empty">Search for an item to see every crate, boss and creature that can give it.</div>'; setPager(0); return; }
+  if (X < 0) { out.innerHTML = '<div class="empty"><p>Search for an item to see every crate, boss, creature and mission that can give it.</p>' + examplesHTML() + '</div>'; setPager(0); return; }
   const it = DB.items[X];
   const all = DB.sources[X].map(ci => DB.crates[ci]);
   const shown = all.filter(passes).map(c => analyse(c, X)).filter(a => !S.minQ || a.t1 >= S.minQ);
   const by = { chance: (a, b) => b.hi - a.hi || b.lo - a.lo, quality: (a, b) => b.t1 - a.t1 || b.hi - a.hi, bp: (a, b) => b.bhi - a.bhi || b.hi - a.hi, name: (a, b) => a.c.label < b.c.label ? -1 : 1 };
   shown.sort(by[S.sort] || by.chance);
-  const best = shown.find(a => a.hi > 0);
-  let s = '<div class="itemhead"><div><h2>' + esc(it.label) + '</h2><div class="cls">' + esc(it.cls) + '</div><div class="badges">' + (it.bp ? '<span class="badge bp">Can be a blueprint</span>' : '<span class="badge">Not blueprintable</span>') + '<span class="badge">' + all.length + ' source' + (all.length === 1 ? '' : 's') + '</span>' + (shown.length !== all.length ? '<span class="badge">' + shown.length + ' match filters</span>' : '') + '</div></div>';
-  s += '<div class="best">' + (best ? '<span class="num">' + fmtPct(best.hi) + '</span><small>best chance per crate: ' + esc(best.c.label) + '</small>' : '<small>No source matches the filters</small>') + '</div></div>';
-  if (!shown.length) s += '<div class="empty">No source matches these filters. Clear a map, source or quality filter to see more.</div>';
+  const best = shown.filter(a => a.hi > 0).sort(by.chance)[0];
+  let s = '<div class="itemhead"><div><h2>' + esc(it.label) + '</h2><div class="cls">' + esc(it.cls) + '</div><div class="badges">' + (it.bp ? '<span class="badge bp">Can be a blueprint</span>' : '<span class="badge">No blueprint</span>') + '<span class="badge">' + all.length + ' source' + (all.length === 1 ? '' : 's') + '</span>' + (shown.length !== all.length ? '<span class="badge">' + shown.length + ' shown with filters</span>' : '') + '</div></div>';
+  s += '<div class="best">' + (best ? '<span class="num">' + fmtPct(best.hi) + '</span><small>best drop chance: ' + esc(best.c.label) + '</small>' : '<small>No matching sources</small>') + '</div></div>';
+  if (!shown.length) s += '<div class="empty">No sources match these filters. Try clearing the map, source or quality filter.</div>';
   const pg = setPager(shown.length);
   s += '<div class="rows">' + shown.slice(pg.start, pg.end).map(a => rowHTML(a, X)).join('') + '</div>';
   out.innerHTML = s;
@@ -376,7 +400,7 @@ function renderCrates() {
   const q = $('cq').value.trim().toLowerCase();
   const list = DB.crates.map((c, i) => [c, i]).filter(([c]) => passes(c) && (!q || c.label.toLowerCase().includes(q) || c.cls.toLowerCase().includes(q)));
   const pg = setPager(list.length);
-  $('out').innerHTML = list.length ? '<p class="where ccount">' + list.length + ' containers</p><div class="clist">' + list.slice(pg.start, pg.end).map(([c, i]) => '<button class="cbtn" type="button" data-crate="' + i + '" style="--crate:' + crateCol(c) + '"><div class="cname">' + esc(c.label) + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></button>').join('') + '</div>' : '<div class="empty">No containers match.</div>';
+  $('out').innerHTML = list.length ? '<p class="where ccount">' + list.length + (list.length === 1 ? ' source' : ' sources') + '</p><div class="clist">' + list.slice(pg.start, pg.end).map(([c, i]) => '<button class="cbtn" type="button" data-crate="' + i + '" style="--crate:' + crateCol(c) + '"><div class="cname">' + esc(c.label) + '</div><div class="where">' + esc(c.d.where) + ' · ' + esc(mapsText(c)) + '</div></button>').join('') + '</div>' : '<div class="empty">No sources match. Try another name or clear a filter.</div>';
 }
 // ---------- pagination ----------
 const PAGE_SIZES = [10, 20, 50];
@@ -394,7 +418,7 @@ function setPager(total) {
   return { start, end };
 }
 // Go back to page 1 whenever what is being listed changes (item, filters, sort, search, data); paging itself keeps the page.
-function pageSig() { return JSON.stringify([S.tab, S.item, [...S.maps], [...S.cats], S.anymap, S.qm, S.fq, S.sort, S.minQ, S.tab === 'crate' ? $('cq').value : '', DB.ts, DB.ovCount]); }
+function pageSig() { return JSON.stringify([S.tab, S.item, [...S.maps], [...S.cats], S.anymap, S.qm, S.fq, S.df, S.sort, S.minQ, S.tab === 'crate' ? $('cq').value : '', DB.ts, DB.ovCount]); }
 function render() {
   const sig = pageSig(); if (sig !== S.sig) { S.sig = sig; S.page = 0; }
   S.tab === 'item' ? renderItem() : renderCrates();
@@ -405,17 +429,19 @@ function openCrate(ci) {
   $('dlgt').textContent = c.label;
   $('dlgs').textContent = c.d.where + ' · ' + mapsText(c) + ' · ' + c.cls;
   const sw = Engine.shares(c.sets.map(s => s.w));
-  let s = '<p>' + esc(c.d.text) + '</p><p class="where">Rolls ' + qRange(Math.min(c.minS, c.maxS), Math.max(c.minS, c.maxS)) + ' item set(s) ' + (c.u ? 'without repeats' : 'with repeats allowed') + '. Crate quality multiplier ×' + fmtNum(c.mmin) + ' – ×' + fmtNum(c.mmax) + '.</p>';
+  let s = '<p>' + esc(c.d.text) + '</p><p class="where">Rolls ' + qRange(Math.min(c.minS, c.maxS), Math.max(c.minS, c.maxS)) + ' item set' + (Math.max(c.minS, c.maxS) === 1 ? '' : 's') + (c.u ? ', no repeats' : ', repeats allowed') + '. Quality multiplier ' + mulRange(c.mmin, c.mmax) + '.</p>';
   c.sets.forEach((st, si) => {
     const ew = Engine.shares(st.entries.map(e => e.w));
     s += '<div class="crateset"><header><b>' + esc(st.label) + '</b><span class="where">' + fmtPct(sw[si]) + ' of set rolls · picks ' + qRange(Math.min(st.min, st.max), Math.max(st.min, st.max)) + ' entr' + (Math.max(st.min, st.max) === 1 ? 'y' : 'ies') + (st.u ? ', no repeats' : '') + '</span></header><ul>';
     st.entries.forEach((e, ei) => {
+      const [q0, q1] = tiers(e, c);
       const opts = DB.pool[e.o], osh = Engine.shares(opts.map(o => o[1]));
       const names = opts.map((o, k) => { const it = DB.items[o[0]]; const t = esc(it.label) + (opts.length > 1 ? ' ' + fmtPct(osh[k]) : ''); return o[0] === X ? '<span class="hl">' + t + '</span>' : t; }).join(', ');
-      s += '<li><b>' + fmtPct(ew[ei]) + '</b> · qty ' + qRange(Math.min(e.qmin, e.qmax), Math.max(e.qmin, e.qmax)) + (e.t1 > 0 ? ' · ' + esc(qtext(adjT(e.t0, c), adjT(e.t1, c))) : '') + (e.bp > 0 ? ' · BP ' + fmtPct(e.bp) : '') + ': ' + names + '</li>';
+      s += '<li><b>' + fmtPct(ew[ei]) + '</b> · qty ' + qRange(Math.min(e.qmin, e.qmax), Math.max(e.qmin, e.qmax)) + (q1 > 0 ? ' · ' + esc(qtext(q0, q1)) : '') + (e.bp > 0 ? ' · blueprint ' + fmtPct(e.bp) : '') + ': ' + names + '</li>';
     });
     s += '</ul></div>';
   });
+  s += highNote(Math.max(...c.sets.flatMap(st => st.entries.map(e => tiers(e, c)[1]))));
   $('dlgb').innerHTML = s;
   $('dlg').classList.add('open');
   $('dlgx').focus();
@@ -441,8 +467,9 @@ function searchItems(q) {
 function showSugg() {
   const box = $('sugg');
   suggList = searchItems($('q').value);
-  if (!suggList.length) { box.hidden = true; return; }
-  box.innerHTML = suggList.map((i, k) => '<button type="button" role="option" data-item="' + i + '" class="' + (k === suggIdx ? 'on' : '') + '"><span>' + esc(DB.items[i].label) + '</span><small>' + DB.sources[i].length + ' sources</small></button>').join('');
+  if (!$('q').value.trim()) { box.hidden = true; return; }
+  if (!suggList.length) { box.innerHTML = '<p>No ' + (S.cursed || S.alchemy ? 'matching items. Try turning off the cursed or alchemy filter.' : 'items found.') + '</p>'; box.hidden = false; return; }
+  box.innerHTML = suggList.map((i, k) => '<button type="button" role="option" data-item="' + i + '" class="' + (k === suggIdx ? 'on' : '') + '"><span>' + esc(DB.items[i].label) + '</span><small>' + DB.sources[i].length + (DB.sources[i].length === 1 ? ' source' : ' sources') + '</small></button>').join('');
   box.hidden = false;
 }
 const slug = c => 'i-' + c.replace(/_C$/, '').replace(/_/g, '-').toLowerCase();
@@ -461,15 +488,15 @@ function renderChips() {
   const mc = $('mapchips');
   mc.innerHTML = '<button class="chip" type="button" data-map="0" aria-pressed="' + (S.maps.size === 0) + '">All</button>' + DB.maps.map(m => '<button class="chip" type="button" data-map="' + m[1] + '" aria-pressed="' + S.maps.has(m[1]) + '">' + esc(m[0]) + '</button>').join('');
   $('catchips').innerHTML = '<button class="chip" type="button" data-cat="" aria-pressed="' + (S.cats.size === 0) + '">All</button>' + CATS.map(c => '<button class="chip" type="button" data-cat="' + esc(c) + '" aria-pressed="' + S.cats.has(c) + '">' + esc(c) + '</button>').join('');
-  $('qchips').innerHTML = QFILTERS.map(f => '<button class="chip" type="button" data-tier="' + f[0] + '" aria-pressed="' + (S.minQ === f[0]) + '">' + esc(f[1]) + '</button>').join('');
+  $('qchips').innerHTML = QFILTERS.map(f => '<button class="chip" type="button" data-tier="' + f[0] + '" aria-pressed="' + (S.minQ === f[0]) + '"' + (f[0] ? ' title="Can roll ' + esc(f[1]) + ' or better"><i class="dot" style="background:' + TC[f[0]] + '"></i>' : '>') + esc(f[1]) + '</button>').join('');
   $('cursed').checked = S.cursed; $('alchemy').checked = S.alchemy;
-  $('anymap').checked = S.anymap; $('sort').value = S.sort; $('qm').value = S.qm; $('fq').value = S.fq;
+  $('anymap').checked = S.anymap; $('sort').value = S.sort; $('qm').value = S.qm; $('fq').value = S.fq; $('df').value = S.df;
 }
 
 // ---------- status & loading ----------
 function setStatus(extra) {
   const d = new Date(DB.ts * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  $('status').innerHTML = '<span><b>Beacon data</b> from ' + esc(d) + '<span id="checked"></span> · ' + DB.crates.length + ' containers · ' + DB.items.length + ' items' + (DB.ovCount ? ' · <b>' + DB.ovCount + ' server overrides</b>' : '') + '</span>' + (extra ? '<span>' + extra + '</span>' : '');
+  $('status').innerHTML = '<span><b>Beacon data</b> from ' + esc(d) + '<span id="checked"></span> · ' + DB.items.length.toLocaleString('en-GB') + ' items · ' + DB.crates.length.toLocaleString('en-GB') + ' sources' + (DB.ovCount ? ' · <b>' + DB.ovCount + ' server override' + (DB.ovCount === 1 ? '' : 's') + '</b>' : '') + '</span>' + (extra ? '<span>' + extra + '</span>' : '');
   showChecked();
 }
 // When the page last asked Beacon for new data (successful checks only); refreshed every 30 s.
@@ -496,9 +523,9 @@ async function liveCheck(force) {
     setStatus('Checking Beacon for updates…');
     let meta;
     try { const r = await fetch(BEACON_DELTAS, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); meta = await r.json(); }
-    catch (e) { setStatus('Live updates are blocked here. Use "Load Beacon data file" at the bottom of the page.'); return; }
+    catch (e) { setStatus('Couldn\'t reach Beacon, so this is the last saved data.'); return; }
     store.set('lastCheck', Date.now());
-    const f = meta.files && meta.files[0]; if (!f) { setStatus('Beacon returned no data file.'); return; }
+    const f = meta.files && meta.files[0]; if (!f) { setStatus('Beacon has no data file available right now.'); return; }
     const cached = await idb.get('live');
     if (!force && cached && cached.key === f.url) { setStatus(); return; }
     const r = await fetch(f.url); if (!r.ok) throw new Error('download failed (HTTP ' + r.status + ')');
@@ -540,19 +567,19 @@ for (const k of ['cursed', 'alchemy']) $(k).addEventListener('change', () => { S
 $('pager').addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (!b || b.disabled) return; S.page = +b.dataset.page; render(); $('out').scrollIntoView({ block: 'start' }); });
 $('pager').addEventListener('change', e => { if (e.target.id !== 'psize') return; S.psize = +e.target.value; store.set('psize', S.psize); S.page = 0; render(); $('psize').focus(); });
 $('anymap').addEventListener('change', () => { S.anymap = $('anymap').checked; store.set('anymap', S.anymap); render(); });
-// Custom quality rates save as you type (debounced); an empty or invalid box snaps back to the last saved value on blur.
+// Server settings save as you type (debounced); an empty or invalid box snaps back to the last saved value on blur.
 let rateTimer = 0, savedTimer = 0;
 function flashSaved() { const el = $('saved'); el.classList.add('on'); clearTimeout(savedTimer); savedTimer = setTimeout(() => el.classList.remove('on'), 1600); }
-for (const k of ['qm', 'fq']) {
-  const el = $(k);
+for (const k of ['qm', 'fq', 'df']) {
+  const el = $(k), valid = v => isFinite(v) && v >= +el.min;
   const commit = () => {
     clearTimeout(rateTimer);
     const v = parseFloat(el.value);
-    if (!isFinite(v) || v <= 0 || v === S[k]) return false;
+    if (!valid(v) || v === S[k]) return false;
     S[k] = v; store.set(k + '2', v); setStatus(); render(); flashSaved(); return true;
   };
   el.addEventListener('input', () => { clearTimeout(rateTimer); rateTimer = setTimeout(commit, 300); });
-  el.addEventListener('change', () => { commit(); const v = parseFloat(el.value); if (!isFinite(v) || v <= 0) el.value = S[k]; });
+  el.addEventListener('change', () => { commit(); const v = parseFloat(el.value); if (!valid(v)) el.value = S[k]; });
 }
 $('sort').addEventListener('change', () => { S.sort = $('sort').value; store.set('sort', S.sort); render(); });
 $('cq').addEventListener('input', () => render());
@@ -561,12 +588,12 @@ $('dlgx').addEventListener('click', () => $('dlg').classList.remove('open'));
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) $('dlg').classList.remove('open'); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('dlg').classList.remove('open'); });
 $('refresh').addEventListener('click', () => liveCheck(true));
-$('manageov').addEventListener('click', () => { $('datasrc').open = true; $('overrides').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); });
+$('manageov').addEventListener('click', () => { $('overrides').open = true; $('overrides').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); });
 window.addEventListener('hashchange', () => { if (DB) fromHash(); });
 $('fbd').addEventListener('change', async () => {
   const f = $('fbd').files[0]; if (!f) return; $('fbdmsg').textContent = 'Reading ' + f.name + '…';
-  try { const raw = await readBeaconBuffer(new Uint8Array(await f.arrayBuffer())); await idb.set('live', { key: 'file:' + f.name + ':' + f.size, raw }); apply(raw); $('fbdmsg').textContent = 'Loaded. Saved in this browser for next time.'; }
-  catch (e) { $('fbdmsg').textContent = 'Could not read that file: ' + e.message; }
+  try { const raw = await readBeaconBuffer(new Uint8Array(await f.arrayBuffer())); await idb.set('live', { key: 'file:' + f.name + ':' + f.size, raw }); apply(raw); $('fbdmsg').textContent = 'Loaded and saved in this browser.'; }
+  catch (e) { $('fbdmsg').textContent = 'Couldn\'t read that file: ' + e.message; }
   $('fbd').value = '';
 });
 // Decode a file as text; Windows tools sometimes save Game.ini as UTF-16.
@@ -587,16 +614,16 @@ async function loadOverrides(text) {
     OV = { crates: res.crates }; await idb.set('ov', OV); build(); setStatus(); render();
     msg.textContent = res.crates.length + ' crate override' + (res.crates.length === 1 ? '' : 's') + ' loaded' + (res.errors.length ? '; ' + res.errors.length + ' line' + (res.errors.length === 1 ? '' : 's') + ' skipped (' + res.errors.slice(0, 3).join('; ') + (res.errors.length > 3 ? '; …' : '') + ')' : '') + '.';
     return true;
-  } catch (e) { msg.textContent = 'Could not read those overrides: ' + e.message; return false; }
+  } catch (e) { msg.textContent = 'Couldn\'t read those overrides: ' + e.message; return false; }
   finally { ovBusy = false; btns.forEach(b => b.disabled = false); }
 }
 $('fini').addEventListener('change', async () => {
   const f = $('fini').files[0]; if (!f) return;
-  try { await loadOverrides(await fileText(f)); } catch (e) { $('finimsg').textContent = 'Could not read that file: ' + e.message; }
+  try { await loadOverrides(await fileText(f)); } catch (e) { $('finimsg').textContent = 'Couldn\'t read that file: ' + e.message; }
   $('fini').value = '';
 });
 $('pasteini').addEventListener('click', async () => {
-  const t = $('pastetxt').value; if (!t.trim()) { $('finimsg').textContent = 'Paste your ConfigOverrideSupplyCrateItems lines into the box first.'; return; }
+  const t = $('pastetxt').value; if (!t.trim()) { $('finimsg').textContent = 'Paste your override lines into the box first.'; return; }
   if (await loadOverrides(t)) $('pastetxt').value = '';
 });
 $('clearini').addEventListener('click', async () => { OV = null; await idb.del('ov'); build(); setStatus(); render(); $('finimsg').textContent = 'Overrides cleared.'; });
@@ -621,6 +648,6 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) { try {
     if (!fromHash()) render();
     const last = store.get('lastCheck', 0);
     if (Date.now() - last > 12 * 3600e3) liveCheck(false);
-  } catch (e) { $('status').textContent = 'Could not load loot data: ' + e.message; }
+  } catch (e) { $('status').textContent = 'Couldn\'t load loot data: ' + e.message; }
 })();
 }
